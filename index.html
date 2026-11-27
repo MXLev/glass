@@ -73,6 +73,7 @@ h3 { font-size: 14px; }
 .workspaces { max-width: 1850px; margin: 0 auto; padding: 0 clamp(14px, 2.1vw, 36px); }
 .workspace-heading { display: flex; justify-content: space-between; gap: 18px; align-items: center; margin: 23px 0 19px; }
 .workspace-heading p { margin-top: 4px; color: var(--muted); font-size: 13px; }
+.material-comparison { margin-inline-start: .5em; color: var(--mint); text-underline-offset: 3px; white-space: nowrap; }
 .preset { color: var(--muted); display: flex; align-items: center; gap: 10px; font-size: 12px; }
 .preset select { color: var(--text); min-width: 169px; }
 .workspace-grid { display: grid; grid-template-columns: minmax(0, 1fr) clamp(265px, 22vw, 332px); gap: 14px; align-items: start; }
@@ -287,12 +288,12 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
       <button id="nav-scene" type="button" aria-current="page">Симуляция</button>
       <button id="nav-validation" type="button">Validation Lab</button>
     </nav>
-    <div class="runtime"><span class="live-dot"></span> Локальный расчёт <span class="version">v0.2.0</span></div>
+    <div class="runtime"><span class="live-dot"></span> Локальный расчёт <span class="version">v0.2.1</span></div>
   </header>
   <main class="workspaces">
     <section id="workspace-scene" aria-labelledby="scene-title">
       <div class="workspace-heading">
-        <div><h1 id="scene-title">Испытательный стенд</h1><p id="sample-description">Отожжённое стекло</p></div>
+        <div><h1 id="scene-title">Испытательный стенд</h1><p><span id="sample-description">Отожжённое стекло</span> <a class="material-comparison" href="#validation/same-impact">Сравнить материалы</a></p></div>
         <label class="preset">Сценарий <select id="preset">
           <option value="center">Удар вблизи центра</option><option value="side">Удар у края</option><option value="elastic">Плавное нагружение</option><option value="tempered">Удар по закалённому стеклу</option><option value="laminated">Удар по триплексу</option><option value="custom" disabled>Своя конфигурация</option>
         </select></label>
@@ -2831,6 +2832,52 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
   var tempered = { ...PRESETS.tempered, columns: 12 };
   var materialChecks = [
     {
+      id: "same-impact",
+      title: "Один удар по трём материалам",
+      class: "Сценарий",
+      detail: "Одинаковые сфера, опоры, точка и seed. Толщина переднего стекла 6 мм. У триплекса дополнительно PVB 0,76 мм и заднее стекло 3 мм. Длительность 125 мс.",
+      investigate: "Сверьте материал в конфигурации, порог зарождения при закалке и номера слоёв у повреждённых рёбер.",
+      evaluate() {
+        const annealed = new Simulation(DEFAULT);
+        const tempered2 = new Simulation({ ...DEFAULT, material: "tempered" });
+        const laminated = new Simulation({ ...DEFAULT, material: "laminated" });
+        const intact = new Simulation(DEFAULT, { fracture: false });
+        const series = ["Отожжённое", "Закалённое", "Триплекс · передний лист", "Триплекс · задний лист"].map((name) => ({ name, points: [{ x: 0, y: 0 }] }));
+        const specimens = [annealed, tempered2, laminated];
+        for (const sim of specimens) sim.start();
+        for (let tick = 1; tick <= 30; tick++) {
+          for (const sim of specimens) sim.step();
+          const a2 = annealed.snapshot(), t2 = tempered2.snapshot(), l2 = laminated.snapshot();
+          for (const [i, y] of [a2.broken, t2.broken, l2.frontBroken, l2.rearBroken].entries()) {
+            series[i].points.push({ x: a2.time * 1e3, y });
+          }
+        }
+        intact.start();
+        intact.step(30);
+        const minInitiation = DEFAULT.surfaceCompression + DEFAULT.toughness / (1.12 * Math.sqrt(Math.PI * 1.35 * DEFAULT.flaw));
+        const a = annealed.snapshot(), t = tempered2.snapshot(), l = laminated.snapshot();
+        const split = laminated.mesh.ply.edges;
+        const count = (sum, broken) => sum + broken;
+        const countBasis = "Независимый подсчёт помеченных разрывом рёбер в сетке этого листа, целочисленное тождество.";
+        return { measurements: [
+          metric("Разрывы отожжённого стекла", a.broken, "", "Исходный сценарий фрагментации требует хотя бы одного разрыва.", { lower: 1 }),
+          metric("Свободные части отожжённого стекла", a.detached, "", "Штатный опыт с отожжённым стеклом даёт минимум одну часть без опоры.", { lower: 1 }),
+          metric(
+            "Пик изгиба в контрольном целом листе",
+            intact.snapshot().peakStress / 1e6,
+            "МПа",
+            "Верхняя граница опыта равна нижней границе порога зарождения трещины при закалке. Она получена из сжатия и предельного размера дефекта 1,35a.",
+            { upper: minInitiation / 1e6 }
+          ),
+          exact("Разрывы закалённого стекла", t.broken, 0, "При изгибном напряжении ниже порога зарождения фронту трещины неоткуда начаться."),
+          exact("Разрывы переднего листа триплекса", l.frontBroken, laminated.broken.subarray(0, split).reduce(count, 0), countBasis),
+          exact("Разрывы заднего листа триплекса", l.rearBroken, laminated.broken.subarray(split).reduce(count, 0), countBasis),
+          exact("Свободные части триплекса", l.detached, 0, "При постоянной адгезии все стеклянные части связаны с непрерывной закреплённой плёнкой."),
+          exact("Передача нагрузки на задний лист", Number(l.rearDeflection > 0), 1, "При контакте переднего листа плёнка передаёт усилие заднему стеклу.")
+        ], chart: { title: "Разорванные рёбра при одинаковом ударе", xLabel: "t, мс", yLabel: "рёбра", series } };
+      }
+    },
+    {
       id: "temper-profile",
       title: "Профиль остаточного напряжения",
       class: "Аналитика",
@@ -3505,7 +3552,7 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
 "use strict";
 (() => {
   // src/config.ts
-  var VERSION = "0.2.0";
+  var VERSION = "0.2.1";
   var TICK = 1 / 240;
   var DECK_Y = 0.1;
   var PANE_CENTER_Y = 0.6;
@@ -4445,7 +4492,7 @@ void main() { outColor = texture(scene, uv); }`;
     filmThickness: 1e3,
     rearThickness: 1e3
   };
-  function connectConfig(reset) {
+  function connectConfig(reset, onEdit) {
     const form = byId("experiment-form");
     const preset = byId("preset");
     const load = byId("cfg-load");
@@ -4471,7 +4518,7 @@ void main() { outColor = texture(scene, uv); }`;
         input.disabled = impact && input.name === "loadN" || !impact && ["speed", "mass", "radius"].includes(input.name) || input.name === "surfaceCompression" && !tempered || ["filmThickness", "rearThickness"].includes(input.name) && !laminated;
       }
     }
-    function applyConfig(raw) {
+    function applyConfig(raw, action) {
       const config = parseConfig(raw);
       revision++;
       current = config;
@@ -4489,18 +4536,18 @@ void main() { outColor = texture(scene, uv); }`;
       apply.disabled = true;
       byId("config-status").textContent = "Применены";
       message("config-error");
-      reset(config);
+      reset(config, action);
     }
-    function changed() {
+    function changed(materialChanged = false) {
       revision++;
       loadFields();
-      apply.disabled = false;
-      byId("config-status").textContent = "Есть изменения";
+      const dirty = material.value !== current.material || treatment.value !== current.plyTreatment || support.value !== current.support || load.value !== current.load || numbers.some((input) => !input.disabled && input.value !== input.defaultValue);
+      apply.disabled = !dirty;
+      byId("config-status").textContent = !dirty ? "Применены" : material.value === current.material ? "Есть изменения" : "Следующий опыт · " + MATERIALS[material.value];
       message("config-error");
+      onEdit(materialChanged);
     }
-    form.addEventListener("input", changed);
-    form.addEventListener("submit", (event) => {
-      event.preventDefault();
+    function applyDraft(action) {
       const draft = { ...current, load: load.value, support: support.value, material: material.value, plyTreatment: treatment.value };
       for (const input of numbers) {
         const key = input.name;
@@ -4509,10 +4556,19 @@ void main() { outColor = texture(scene, uv); }`;
         }
       }
       try {
-        applyConfig(draft);
+        applyConfig(draft, action);
       } catch (error) {
         message("config-error", errorText(error));
+        if (action) byId("config-error").scrollIntoView({ block: "nearest" });
       }
+    }
+    form.addEventListener("input", (event) => {
+      if (event.target !== material) changed();
+    });
+    material.onchange = () => changed(true);
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      applyDraft();
     });
     preset.onchange = () => applyConfig(PRESETS[preset.value]);
     byId("save-config").onclick = () => downloadJSON("glass-config.json", current);
@@ -4529,8 +4585,7 @@ void main() { outColor = texture(scene, uv); }`;
         if (attempt === revision) message("config-error", "Не удалось загрузить конфигурацию. " + errorText(error));
       }
     };
-    applyConfig(DEFAULT);
-    return (x, y, stageOnly = false) => {
+    function pick(x, y, stageOnly = false) {
       if (Math.abs(x) > current.width / 2 + 1e-10 || Math.abs(y) > current.height / 2 + 1e-10) {
         byId("pick-status").textContent = "За кромкой стекла. Нажмите на поверхность образца.";
         return;
@@ -4544,8 +4599,11 @@ void main() { outColor = texture(scene, uv); }`;
       byId("cfg-aim-x").value = String(aimX * 1e3);
       byId("cfg-aim-y").value = String(aimY * 1e3);
       changed();
-      byId("pick-status").textContent = "Следующая точка выбрана. Нажмите «Применить и сбросить».";
-    };
+      byId("pick-status").textContent = "Следующая точка выбрана для нового опыта.";
+    }
+    return { pick, applyDraft, get pending() {
+      return !apply.disabled;
+    }, initialize: () => applyConfig(DEFAULT) };
   }
 
   // src/chart.ts
@@ -4695,10 +4753,10 @@ void main() { outColor = texture(scene, uv); }`;
     ["filmDeflection", "filmDeflection_m"],
     ["rearDeflection", "rearDeflection_m"]
   ];
-  function traceChart(history, kind, material) {
+  function traceChart(history2, kind, material) {
     const line = (name, key, scale2 = 1) => ({
       name,
-      points: history.map((row) => ({ x: row.time * 1e3, y: row[key] * scale2 }))
+      points: history2.map((row) => ({ x: row.time * 1e3, y: row[key] * scale2 }))
     });
     const xLabel = "t, мс";
     switch (kind) {
@@ -4706,7 +4764,7 @@ void main() { outColor = texture(scene, uv); }`;
         return { title: "Энергия материала", xLabel, yLabel: "Дж", series: material === "tempered" ? [line("Запас закалки", "residualEnergy"), line("Высвобождено", "releasedEnergy")] : [
           line("Плёнка и связи", "interlayerEnergy"),
           line("Диссипация PVB", "interlayerDissipation"),
-          ...history[0]?.residualEnergy ? [line("Запас закалки", "residualEnergy"), line("Высвобождено", "releasedEnergy")] : []
+          ...history2[0]?.residualEnergy ? [line("Запас закалки", "residualEnergy"), line("Высвобождено", "releasedEnergy")] : []
         ] };
       case "stress":
         return { title: "Напряжение", xLabel, yLabel: "МПа", series: [line("Напряжение · максимум за физический кадр", "framePeakStress", 1e-6)] };
@@ -4730,6 +4788,7 @@ void main() { outColor = texture(scene, uv); }`;
     worker;
     viewport;
     setAim;
+    form;
     config = { ...DEFAULT };
     frame;
     visibleFrame;
@@ -4739,8 +4798,14 @@ void main() { outColor = texture(scene, uv); }`;
     raf;
     lastTime = 0;
     constructor() {
-      const pick = connectConfig((config) => this.reset(config));
-      this.setAim = (x, y, stageOnly) => pick(x, y, stageOnly || this.phase !== "ready");
+      this.form = connectConfig((config, action) => this.reset(config, action), (materialChanged) => {
+        if (materialChanged && this.form.pending) {
+          if (this.phase === "ready" || this.phase === "loading") this.form.applyDraft();
+          else this.pause();
+        }
+        this.updateTransport();
+      });
+      this.setAim = (x, y, stageOnly) => this.form.pick(x, y, stageOnly || this.phase !== "ready");
       try {
         this.viewport = new Viewport(byId("viewport"), this.setAim, (msg) => this.graphicsError(msg));
       } catch (error) {
@@ -4757,22 +4822,9 @@ void main() { outColor = texture(scene, uv); }`;
           byId("stress-guide").hidden = this.view !== 1;
         };
       }
-      byId("run").onclick = () => {
-        if (this.phase === "running") {
-          this.pause();
-          return;
-        }
-        if (this.phase !== "ready" && this.phase !== "paused") return;
-        this.clock.reset();
-        this.lastTime = performance.now();
-        this.setPhase("running");
-      };
-      byId("step").onclick = () => {
-        if (this.phase !== "ready" && this.phase !== "paused") return;
-        this.setPhase("stepping");
-        this.advance(1);
-      };
-      byId("reset").onclick = () => this.reset(this.config);
+      byId("run").onclick = () => this.phase === "running" ? this.pause() : this.start("run");
+      byId("step").onclick = () => this.start("step");
+      byId("reset").onclick = () => this.form.pending ? this.form.applyDraft() : this.reset(this.config);
       this.speed.onchange = () => {
         this.clock.reset();
         this.lastTime = performance.now();
@@ -4787,6 +4839,7 @@ void main() { outColor = texture(scene, uv); }`;
       document.addEventListener("visibilitychange", () => {
         if (document.hidden) this.pause();
       });
+      this.form.initialize();
     }
     graphicsError(reason) {
       if (!(this.viewport instanceof Projection)) {
@@ -4811,13 +4864,34 @@ void main() { outColor = texture(scene, uv); }`;
       this.phase = phase;
       byId("scene-status").textContent = phases[phase];
       byId("phase-dot").dataset.phase = phase;
-      const ready = phase === "ready" || phase === "paused";
-      byId("step").disabled = !ready;
+      this.updateTransport();
+    }
+    updateTransport() {
+      const phase = this.phase, pending = this.form.pending;
+      const ready = phase === "ready" || phase === "paused" || pending && (phase === "ended" || phase === "error");
+      const step = byId("step");
+      step.disabled = !ready;
+      step.title = pending ? "Первый шаг нового опыта с выбранными параметрами" : "Один шаг физики (4,167 мс)";
       byId("run").disabled = !ready && phase !== "running";
-      byId("run-text").textContent = phase === "running" ? "Пауза" : phase === "paused" ? "Продолжить" : "Запустить";
+      byId("run-text").textContent = phase === "running" ? "Пауза" : pending ? "Запустить новый опыт" : phase === "paused" ? "Продолжить" : "Запустить";
       byId("run-icon").textContent = phase === "running" ? "Ⅱ" : "▶";
     }
-    reset(config) {
+    start(action) {
+      if (this.form.pending) {
+        this.form.applyDraft(action);
+        return;
+      }
+      if (this.phase !== "ready" && this.phase !== "paused") return;
+      if (action === "step") {
+        this.setPhase("stepping");
+        this.advance(1);
+      } else {
+        this.clock.reset();
+        this.lastTime = performance.now();
+        this.setPhase("running");
+      }
+    }
+    reset(config, action) {
       this.worker?.terminate();
       this.worker = void 0;
       this.config = config;
@@ -4858,8 +4932,10 @@ void main() { outColor = texture(scene, uv); }`;
           this.updateLayer();
           this.history.push(...data.history);
           if (this.history.at(-1).tick >= EXPERIMENT_TICKS) this.setPhase("ended");
-          else if (this.phase === "loading") this.setPhase("ready");
-          else if (this.phase === "stepping" || this.phase === "pausing") this.setPhase("paused");
+          else if (this.phase === "loading") {
+            this.setPhase("ready");
+            if (action && !this.form.pending && !document.hidden && !byId("workspace-scene").hidden) this.start(action);
+          } else if (this.phase === "stepping" || this.phase === "pausing") this.setPhase("paused");
           byId("export-csv").disabled = false;
           this.updateReadouts();
         };
@@ -5009,7 +5085,10 @@ void main() { outColor = texture(scene, uv); }`;
     tab = "checks";
     constructor() {
       byId("show-checks").onclick = () => this.showTab("checks");
-      byId("show-bench").onclick = () => this.showTab("bench");
+      byId("show-bench").onclick = () => {
+        history.replaceState(null, "", "#validation");
+        this.showTab("bench");
+      };
       byId("run-validation").onclick = () => this.run({ kind: "validate" });
       byId("run-benchmark").onclick = () => this.run({ kind: "bench", material: this.benchMaterial.value });
       this.benchMaterial.onchange = () => {
@@ -5025,7 +5104,12 @@ void main() { outColor = texture(scene, uv); }`;
       this.renderBench();
       this.controls();
     }
-    open() {
+    open(caseId) {
+      if (caseId && (!this.cases.length || this.cases.some((c) => c.id === caseId))) {
+        this.selected = caseId;
+        this.showTab("checks");
+        this.renderDetail();
+      }
       if (!this.cases.length && !this.worker) {
         try {
           this.ensureWorker();
@@ -5044,7 +5128,7 @@ void main() { outColor = texture(scene, uv); }`;
         switch (data.kind) {
           case "catalog":
             this.cases = data.cases;
-            this.selected ||= this.cases[0].id;
+            if (!this.cases.some((c) => c.id === this.selected)) this.selected = this.cases[0].id;
             this.buildList();
             this.renderDetail();
             break;
@@ -5119,6 +5203,7 @@ void main() { outColor = texture(scene, uv); }`;
         button.append(element("span", "○", "status-symbol"), element("span", info.title), element("span", "", "duration"));
         button.onclick = () => {
           this.selected = info.id;
+          history.replaceState(null, "", "#validation/" + info.id);
           this.renderDetail();
           this.controls();
         };
@@ -5262,13 +5347,14 @@ void main() { outColor = texture(scene, uv); }`;
   var scene = new Scene();
   var lab = new ValidationLab();
   function navigate() {
-    const validation = location.hash === "#validation";
+    const [workspace, caseId] = location.hash.slice(1).split("/");
+    const validation = workspace === "validation";
     byId("workspace-scene").hidden = validation;
     byId("workspace-validation").hidden = !validation;
     byId(validation ? "nav-validation" : "nav-scene").setAttribute("aria-current", "page");
     byId(validation ? "nav-scene" : "nav-validation").removeAttribute("aria-current");
     scene.setVisible(!validation);
-    if (validation) lab.open();
+    if (validation) lab.open(caseId);
   }
   byId("nav-validation").onclick = () => {
     location.hash = "validation";
