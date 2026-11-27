@@ -305,7 +305,7 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
       <button id="nav-scene" type="button" aria-current="page">Симуляция</button>
       <button id="nav-validation" type="button">Validation Lab</button>
     </nav>
-    <div class="runtime"><span class="live-dot"></span> Локальный расчёт <span class="version">v0.2.2</span></div>
+    <div class="runtime"><span class="live-dot"></span> Локальный расчёт <span class="version">v0.2.3</span></div>
   </header>
   <main class="workspaces">
     <section id="workspace-scene" aria-labelledby="scene-title">
@@ -399,6 +399,7 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
                 <div class="tempered-stat" hidden><dt>Запас закалки</dt><dd id="detail-residual">—</dd></div>
                 <div class="tempered-stat" hidden><dt>Высвобождено</dt><dd id="detail-released">—</dd></div>
                 <div class="film-stat" hidden><dt>Разрывы спереди / сзади</dt><dd id="detail-plies">—</dd></div>
+                <div class="film-stat" hidden><dt>Из них рост отожжённых трещин</dt><dd id="detail-growth">—</dd></div>
                 <div class="film-stat" hidden><dt>Части на плёнке</dt><dd id="detail-retained">—</dd></div>
                 <div class="film-stat" hidden><dt>Разрывы плёнки</dt><dd id="detail-tears">—</dd></div>
                 <div class="film-stat" hidden><dt>Диссипация PVB</dt><dd id="detail-dissipation">—</dd></div>
@@ -1507,6 +1508,101 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
     }
   };
 
+  // src/annealed-tips.ts
+  var AnnealedTips = class {
+    propagated;
+    openedAt;
+    mesh;
+    incident;
+    boundary;
+    degree;
+    pending;
+    tips = /* @__PURE__ */ new Map();
+    front;
+    rear;
+    waveSpeed;
+    constructor(mesh, config) {
+      this.mesh = mesh;
+      this.front = config.plyTreatment === "none" || config.plyTreatment === "rear";
+      this.rear = config.plyTreatment === "none" || config.plyTreatment === "front";
+      const shearSpeed = Math.sqrt(config.young / (2 * (1 + config.poisson) * config.density));
+      this.waveSpeed = shearSpeed * (0.862 + 1.14 * config.poisson) / (1 + config.poisson);
+      this.propagated = new Uint8Array(mesh.edges.length);
+      this.openedAt = new Float64Array(mesh.edges.length).fill(-1);
+      this.pending = new Uint8Array(mesh.edges.length);
+      this.incident = Array.from({ length: 2 * mesh.points.length }, () => []);
+      this.boundary = new Uint8Array(this.incident.length);
+      this.degree = new Uint8Array(this.incident.length);
+      for (const [i, edge] of mesh.edges.entries()) {
+        if (!this.eligible(i)) continue;
+        for (let k = 0; k < 2; k++) {
+          const v = this.vertex(i, k);
+          if (edge.faces[1] < 0) this.boundary[v] = 1;
+          else this.incident[v].push(i);
+        }
+      }
+    }
+    eligible(edge) {
+      return edge < this.mesh.ply.edges ? this.front : this.rear;
+    }
+    vertex(edge, end) {
+      const offset = edge < this.mesh.ply.edges ? 0 : this.mesh.points.length;
+      return this.mesh.cornerVertex[this.mesh.edges[edge].left[end]] + offset;
+    }
+    open(i, time) {
+      if (!this.eligible(i)) return;
+      this.openedAt[i] = time;
+      const { edges, points } = this.mesh, edge = edges[i];
+      for (let k = 0; k < 2; k++) {
+        const tip = this.vertex(i, k);
+        if (++this.degree[tip] !== 1 || this.boundary[tip]) {
+          this.tips.delete(tip);
+          continue;
+        }
+        const p = points[tip % points.length], prev = points[this.vertex(i, 1 - k) % points.length];
+        const directions = [];
+        for (const next of this.incident[tip]) {
+          if (next === i) continue;
+          const far = this.vertex(next, 0) === tip ? this.vertex(next, 1) : this.vertex(next, 0);
+          const q = points[far % points.length], length2 = edges[next].length;
+          const cos = ((p.x - prev.x) * (q.x - p.x) + (p.y - prev.y) * (q.y - p.y)) / (edge.length * length2);
+          if (cos <= 0) continue;
+          directions.push({
+            edge: next,
+            kinkFactor: ((1 + Math.min(1, cos)) / 2) ** 2,
+            earliest: time + (edge.length + length2) / (2 * this.waveSpeed)
+          });
+        }
+        this.tips.set(tip, directions);
+      }
+    }
+    // At fixed displacement, removing a hinge releases precisely its stored bending energy.
+    // Keep initiation candidates; spend a candidate's energy at most once per step.
+    extend(time, stress, batch, count) {
+      for (let i = 0; i < count; i++) this.pending[batch[i]] = 1;
+      for (const [tip, directions] of this.tips) {
+        if (this.incident[tip].some((i) => this.pending[i])) continue;
+        let best, bestRatio = 0;
+        for (const d of directions) {
+          if (time < d.earliest || this.openedAt[d.edge] >= 0) continue;
+          const edge = this.mesh.edges[d.edge], angle = stress[d.edge] / edge.stressFactor;
+          const ratio = 0.5 * edge.stiffness * angle ** 2 * d.kinkFactor / edge.fractureWork;
+          if (ratio >= 1 && (!best || ratio > bestRatio || ratio === bestRatio && d.kinkFactor > best.kinkFactor)) {
+            best = d;
+            bestRatio = ratio;
+          }
+        }
+        if (best) {
+          batch[count++] = best.edge;
+          this.pending[best.edge] = 1;
+          this.propagated[best.edge] = 1;
+        }
+      }
+      for (let i = 0; i < count; i++) this.pending[batch[i]] = 0;
+      return count;
+    }
+  };
+
   // src/simulation.ts
   var STEP_SAFETY = 0.82;
   var DISPERSIVE_STEP = 0.48;
@@ -1519,6 +1615,7 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
     mesh;
     film;
     tempering;
+    annealedTips;
     broken;
     stress;
     events = [];
@@ -1563,6 +1660,8 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
     maxStep = TICK;
     brokenCount = 0;
     rearBroken = 0;
+    frontExtensions = 0;
+    rearExtensions = 0;
     frontSurface;
     crackLength = 0;
     fractureWork = 0;
@@ -1580,6 +1679,7 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
       }
       this.mesh = makeMesh(this.config, options.jitter);
       if (this.config.material === "laminated") this.film = new Interlayer(this.config, this.mesh);
+      if (this.film && this.config.plyTreatment !== "both") this.annealedTips = new AnnealedTips(this.mesh, this.config);
       if (this.config.material === "tempered" || this.film && this.config.plyTreatment !== "none") this.tempering = new Tempering(this.config, this.mesh);
       this.frontSurface = frontSurfaceZ(this.config);
       const { faces, edges } = this.mesh;
@@ -1768,6 +1868,9 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
           this.candidates[this.candidateCount++] = index;
         }
       }
+      if (allowBreak && this.annealedTips) {
+        this.candidateCount = this.annealedTips.extend(time, this.stress, this.candidates, this.candidateCount);
+      }
       this.currentStress = stress;
       this.framePeakStress = Math.max(this.framePeakStress, stress);
       this.peakStress = Math.max(this.peakStress, stress);
@@ -1826,6 +1929,11 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
         this.brokenCount++;
         if (this.mesh.ply && index >= this.mesh.ply.edges) this.rearBroken++;
         this.tempering?.open(index, time);
+        this.annealedTips?.open(index, time);
+        if (this.annealedTips?.propagated[index]) {
+          if (index < this.mesh.ply.edges) this.frontExtensions++;
+          else this.rearExtensions++;
+        }
         this.crackLength += edge.length;
         this.fractureWork += edge.fractureWork;
         this.removedEnergy += 0.5 * edge.stiffness * angle ** 2;
@@ -2027,6 +2135,8 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
         frontBroken: this.brokenCount - this.rearBroken,
         rearBroken: this.rearBroken,
         retained: film?.retained ?? 0,
+        frontExtensions: this.frontExtensions,
+        rearExtensions: this.rearExtensions,
         filmTears: film?.tears?.count ?? 0,
         filmMass: film?.totalMass ?? 0,
         filmKinetic: film?.mass.reduce((sum, m, i) => film.movingInBody(i) ? sum : sum + 0.5 * m * film.vz[i] ** 2, 0) ?? 0,
@@ -2058,6 +2168,10 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
       if (this.tempering) {
         for (const value of this.tempering.arrival) write(value);
         write(this.tempering.released);
+      }
+      if (this.annealedTips) {
+        for (const value of this.annealedTips.openedAt) write(value);
+        for (const value of this.annealedTips.propagated) write(value);
       }
       for (const body of this.rigidBodies) {
         for (const value of [...body.position, ...body.velocity, ...body.orientation, ...body.angularMomentum]) write(value);
@@ -3215,6 +3329,101 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
     }
   };
 
+  // src/annealed-tips.ts
+  var AnnealedTips = class {
+    propagated;
+    openedAt;
+    mesh;
+    incident;
+    boundary;
+    degree;
+    pending;
+    tips = /* @__PURE__ */ new Map();
+    front;
+    rear;
+    waveSpeed;
+    constructor(mesh, config) {
+      this.mesh = mesh;
+      this.front = config.plyTreatment === "none" || config.plyTreatment === "rear";
+      this.rear = config.plyTreatment === "none" || config.plyTreatment === "front";
+      const shearSpeed = Math.sqrt(config.young / (2 * (1 + config.poisson) * config.density));
+      this.waveSpeed = shearSpeed * (0.862 + 1.14 * config.poisson) / (1 + config.poisson);
+      this.propagated = new Uint8Array(mesh.edges.length);
+      this.openedAt = new Float64Array(mesh.edges.length).fill(-1);
+      this.pending = new Uint8Array(mesh.edges.length);
+      this.incident = Array.from({ length: 2 * mesh.points.length }, () => []);
+      this.boundary = new Uint8Array(this.incident.length);
+      this.degree = new Uint8Array(this.incident.length);
+      for (const [i, edge] of mesh.edges.entries()) {
+        if (!this.eligible(i)) continue;
+        for (let k = 0; k < 2; k++) {
+          const v = this.vertex(i, k);
+          if (edge.faces[1] < 0) this.boundary[v] = 1;
+          else this.incident[v].push(i);
+        }
+      }
+    }
+    eligible(edge) {
+      return edge < this.mesh.ply.edges ? this.front : this.rear;
+    }
+    vertex(edge, end) {
+      const offset = edge < this.mesh.ply.edges ? 0 : this.mesh.points.length;
+      return this.mesh.cornerVertex[this.mesh.edges[edge].left[end]] + offset;
+    }
+    open(i, time) {
+      if (!this.eligible(i)) return;
+      this.openedAt[i] = time;
+      const { edges, points } = this.mesh, edge = edges[i];
+      for (let k = 0; k < 2; k++) {
+        const tip = this.vertex(i, k);
+        if (++this.degree[tip] !== 1 || this.boundary[tip]) {
+          this.tips.delete(tip);
+          continue;
+        }
+        const p = points[tip % points.length], prev = points[this.vertex(i, 1 - k) % points.length];
+        const directions = [];
+        for (const next of this.incident[tip]) {
+          if (next === i) continue;
+          const far = this.vertex(next, 0) === tip ? this.vertex(next, 1) : this.vertex(next, 0);
+          const q = points[far % points.length], length2 = edges[next].length;
+          const cos = ((p.x - prev.x) * (q.x - p.x) + (p.y - prev.y) * (q.y - p.y)) / (edge.length * length2);
+          if (cos <= 0) continue;
+          directions.push({
+            edge: next,
+            kinkFactor: ((1 + Math.min(1, cos)) / 2) ** 2,
+            earliest: time + (edge.length + length2) / (2 * this.waveSpeed)
+          });
+        }
+        this.tips.set(tip, directions);
+      }
+    }
+    // At fixed displacement, removing a hinge releases precisely its stored bending energy.
+    // Keep initiation candidates; spend a candidate's energy at most once per step.
+    extend(time, stress, batch, count) {
+      for (let i = 0; i < count; i++) this.pending[batch[i]] = 1;
+      for (const [tip, directions] of this.tips) {
+        if (this.incident[tip].some((i) => this.pending[i])) continue;
+        let best, bestRatio = 0;
+        for (const d of directions) {
+          if (time < d.earliest || this.openedAt[d.edge] >= 0) continue;
+          const edge = this.mesh.edges[d.edge], angle = stress[d.edge] / edge.stressFactor;
+          const ratio = 0.5 * edge.stiffness * angle ** 2 * d.kinkFactor / edge.fractureWork;
+          if (ratio >= 1 && (!best || ratio > bestRatio || ratio === bestRatio && d.kinkFactor > best.kinkFactor)) {
+            best = d;
+            bestRatio = ratio;
+          }
+        }
+        if (best) {
+          batch[count++] = best.edge;
+          this.pending[best.edge] = 1;
+          this.propagated[best.edge] = 1;
+        }
+      }
+      for (let i = 0; i < count; i++) this.pending[batch[i]] = 0;
+      return count;
+    }
+  };
+
   // src/simulation.ts
   var STEP_SAFETY = 0.82;
   var DISPERSIVE_STEP = 0.48;
@@ -3227,6 +3436,7 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
     mesh;
     film;
     tempering;
+    annealedTips;
     broken;
     stress;
     events = [];
@@ -3271,6 +3481,8 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
     maxStep = TICK;
     brokenCount = 0;
     rearBroken = 0;
+    frontExtensions = 0;
+    rearExtensions = 0;
     frontSurface;
     crackLength = 0;
     fractureWork = 0;
@@ -3288,6 +3500,7 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
       }
       this.mesh = makeMesh(this.config, options.jitter);
       if (this.config.material === "laminated") this.film = new Interlayer(this.config, this.mesh);
+      if (this.film && this.config.plyTreatment !== "both") this.annealedTips = new AnnealedTips(this.mesh, this.config);
       if (this.config.material === "tempered" || this.film && this.config.plyTreatment !== "none") this.tempering = new Tempering(this.config, this.mesh);
       this.frontSurface = frontSurfaceZ(this.config);
       const { faces, edges } = this.mesh;
@@ -3476,6 +3689,9 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
           this.candidates[this.candidateCount++] = index;
         }
       }
+      if (allowBreak && this.annealedTips) {
+        this.candidateCount = this.annealedTips.extend(time, this.stress, this.candidates, this.candidateCount);
+      }
       this.currentStress = stress;
       this.framePeakStress = Math.max(this.framePeakStress, stress);
       this.peakStress = Math.max(this.peakStress, stress);
@@ -3534,6 +3750,11 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
         this.brokenCount++;
         if (this.mesh.ply && index >= this.mesh.ply.edges) this.rearBroken++;
         this.tempering?.open(index, time);
+        this.annealedTips?.open(index, time);
+        if (this.annealedTips?.propagated[index]) {
+          if (index < this.mesh.ply.edges) this.frontExtensions++;
+          else this.rearExtensions++;
+        }
         this.crackLength += edge.length;
         this.fractureWork += edge.fractureWork;
         this.removedEnergy += 0.5 * edge.stiffness * angle ** 2;
@@ -3735,6 +3956,8 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
         frontBroken: this.brokenCount - this.rearBroken,
         rearBroken: this.rearBroken,
         retained: film?.retained ?? 0,
+        frontExtensions: this.frontExtensions,
+        rearExtensions: this.rearExtensions,
         filmTears: film?.tears?.count ?? 0,
         filmMass: film?.totalMass ?? 0,
         filmKinetic: film?.mass.reduce((sum, m, i) => film.movingInBody(i) ? sum : sum + 0.5 * m * film.vz[i] ** 2, 0) ?? 0,
@@ -3766,6 +3989,10 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
       if (this.tempering) {
         for (const value of this.tempering.arrival) write(value);
         write(this.tempering.released);
+      }
+      if (this.annealedTips) {
+        for (const value of this.annealedTips.openedAt) write(value);
+        for (const value of this.annealedTips.propagated) write(value);
       }
       for (const body of this.rigidBodies) {
         for (const value of [...body.position, ...body.velocity, ...body.orientation, ...body.angularMomentum]) write(value);
@@ -4385,6 +4612,136 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
     }
   ];
 
+  // src/laminate-validation.ts
+  function footprint(sim) {
+    const { aimX, aimY, radius, width, columns } = sim.config;
+    const { points, faces, ply } = sim.mesh;
+    const distance = points.map((p) => Math.hypot(p.x - aimX, p.y - aimY));
+    const cutoff = 3 * Math.max(0.55 * radius, 0.5 * width / columns);
+    const vertices = /* @__PURE__ */ new Set();
+    for (const face of faces.slice(0, ply.faces)) {
+      const [a, b, c] = face.vertices.map((i) => points[i]);
+      if (Math.hypot((a.x + b.x + c.x) / 3 - aimX, (a.y + b.y + c.y) / 3 - aimY) <= cutoff) {
+        for (const v of face.vertices) vertices.add(v);
+      }
+    }
+    return { vertices, distance, radius: Math.max(...Array.from(vertices, (v) => distance[v])) };
+  }
+  function connectedDamage(sim, rear, load) {
+    const { mesh } = sim, split = mesh.ply.edges, offset = rear ? split : 0;
+    const neighbors = Array.from({ length: mesh.points.length }, () => []);
+    for (let i = offset; i < offset + split; i++) {
+      if (!sim.broken[i]) continue;
+      const [a, b] = mesh.edges[i].left.map((c) => mesh.cornerVertex[c]);
+      neighbors[a].push({ to: b, edge: i });
+      neighbors[b].push({ to: a, edge: i });
+    }
+    const queue = [...load.vertices].filter((v) => neighbors[v].length);
+    const seen = new Set(queue), remoteExtensions = /* @__PURE__ */ new Set();
+    let reach = 0;
+    for (let i = 0; i < queue.length; i++) {
+      const v = queue[i];
+      reach = Math.max(reach, load.distance[v]);
+      for (const { to, edge } of neighbors[v]) {
+        if (sim.annealedTips.propagated[edge] && Math.min(load.distance[v], load.distance[to]) > load.radius) remoteExtensions.add(edge);
+        if (!seen.has(to)) {
+          seen.add(to);
+          queue.push(to);
+        }
+      }
+    }
+    return { reach, remote: remoteExtensions.size };
+  }
+  var laminateChecks = [
+    {
+      id: "crack-tip",
+      title: "Удлинение одной трещины",
+      class: "Инвариант",
+      detail: "Заданный изгиб соседнего шарнира. Проверяются работа разрыва с поворотом, конечное время продвижения и независимость листов.",
+      investigate: "Сверьте слой вершины, направление нового разрыва, время прихода фронта и собственную упругую энергию шарнира.",
+      evaluate() {
+        const config = PRESETS.laminated, sim = new Simulation(config), { mesh } = sim;
+        const vertices = (i) => mesh.edges[i].left.slice(0, 2).map((c) => mesh.cornerVertex[c]);
+        const central = (i) => vertices(i).every((v) => Math.hypot(mesh.points[v].x, mesh.points[v].y) < 0.15);
+        const first = mesh.edges.findIndex((e, i) => e.faces[1] >= 0 && central(i));
+        const [a, b] = vertices(first), p = mesh.points[a], q = mesh.points[b], seed = mesh.edges[first];
+        let cosine = -1, next = -1;
+        for (let i = 0; i < mesh.ply.edges; i++) {
+          const ends = vertices(i);
+          if (i === first || !ends.includes(b) || mesh.edges[i].faces[1] < 0) continue;
+          const r = mesh.points[ends.find((v) => v !== b)];
+          const direction = ((q.x - p.x) * (r.x - q.x) + (q.y - p.y) * (r.y - q.y)) / (seed.length * mesh.edges[i].length);
+          if (direction > cosine) {
+            cosine = direction;
+            next = i;
+          }
+        }
+        const edge = mesh.edges[next], cost = edge.fractureWork / ((1 + cosine) / 2) ** 2;
+        const inputs = new Float64Array(mesh.edges.length), batch = new Int32Array(mesh.edges.length);
+        const trial = (tip, scale2, time) => {
+          inputs[next] = edge.stressFactor * Math.sqrt(2 * cost * scale2 / edge.stiffness);
+          return tip.extend(time, inputs, batch, 0);
+        };
+        const tips = sim.annealedTips;
+        const virgin = trial(tips, 1.01, 1);
+        const other = new AnnealedTips(mesh, config);
+        other.open(first + mesh.ply.edges, 0);
+        const opposite = trial(other, 1.01, 1);
+        tips.open(first, 0);
+        const early = trial(tips, 1.01, 0), short = trial(tips, 0.99, 1);
+        const admitted = trial(tips, 1.01, 1);
+        return { measurements: [
+          exact("Рост без зародыша", virgin, 0, "Ребро должно примыкать к концу существующей трещины."),
+          exact("Переход с другого листа", opposite, 0, "Совпадение координат через плёнку не соединяет поверхности трещин."),
+          exact("Мгновенное продвижение", early, 0, "Конечная скорость упругой волны требует положительного времени для прохождения ребра."),
+          exact("Рост при 0,99 требуемой работы", short, 0, "Доступной энергии недостаточно для образования новых поверхностей."),
+          exact("Выбрано заданное ребро при 1,01", Number(admitted === 1 && batch[0] === next), 1, "Единственное нагруженное продолжение покрывает работу поверхности с поправкой на угол."),
+          metric("Напряжение к порогу зарождения", inputs[next] / edge.criticalStress, "", "В этом опыте макротрещина может расти при напряжении ниже порога первичного микродефекта.", { upper: 1 })
+        ] };
+      }
+    },
+    {
+      id: "laminate-cracks",
+      title: "Рост трещин от места удара",
+      class: "Сценарий",
+      detail: "Триплекс 3 + 0,76 + 3 мм. Удар 8 м/с и слабый контроль 2 м/с в одной точке. Дальность измеряется вдоль связной сети каждого листа как наибольшее расстояние от точки удара.",
+      investigate: "Сверьте открытие соседних рёбер в том же листе, рабочую зону контакта, затрату энергии на разрушение и удержание плёнкой.",
+      evaluate() {
+        const sim = new Simulation(PRESETS.laminated);
+        const weak = new Simulation({ ...PRESETS.laminated, speed: 2 });
+        const load = footprint(sim);
+        const series = ["Передний лист", "Задний лист", "Край пятна нагрузки"].map((name) => ({ name, points: [] }));
+        sim.start();
+        weak.start();
+        let front, rear;
+        for (let n = 0; n <= 30; n++) {
+          if (n) sim.step();
+          front = connectedDamage(sim, false, load);
+          rear = connectedDamage(sim, true, load);
+          for (const [i, length2] of [front.reach, rear.reach, load.radius].entries()) {
+            series[i].points.push({ x: sim.time * 1e3, y: Math.round(1e3 * length2) });
+          }
+        }
+        weak.step(30);
+        const state = sim.snapshot();
+        const reason = "Оба конца продолжения лежат за крайней нагруженной вершиной и связаны разрывами со следом удара.";
+        return { measurements: [
+          metric("Продолжения за пятном · передний", front.remote, "", reason, { lower: 1 }),
+          metric("Продолжения за пятном · задний", rear.remote, "", reason, { lower: 1 }),
+          exact("Разрывы при 2 м/с", weak.snapshot().broken, 0, "На том же образце при заведомо слабом ударе отсутствует начальный разрыв."),
+          metric(
+            "Снятая энергия за вычетом работы разрыва",
+            state.removedElasticEnergy - state.fractureWork,
+            "Дж",
+            "Каждый открытый шарнир может отдать не более собственной упругой энергии.",
+            { lower: 0 }
+          ),
+          exact("Свободные части при целой PVB", state.detached, 0, "Непрерывная плёнка соединяет удерживаемые участки с опорами.")
+        ], chart: { title: "Дальность связной трещины", xLabel: "t, мс", yLabel: "мм от точки удара", series } };
+      }
+    }
+  ];
+
   // src/validation.ts
   function rmsDifference(a, b) {
     return Math.sqrt(a.reduce((sum, value, i) => sum + (value - b[i]) ** 2, 0) / a.length);
@@ -4755,7 +5112,8 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
       }
     },
     ...materialChecks,
-    ...operationChecks
+    ...operationChecks,
+    ...laminateChecks
   ];
   var CASES = checks.map(({ id, title, class: type, detail }) => ({ id, title, class: type, detail }));
   function validateCase(id) {
@@ -4802,7 +5160,7 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
 "use strict";
 (() => {
   // src/config.ts
-  var VERSION = "0.2.2";
+  var VERSION = "0.2.3";
   var TICK = 1 / 240;
   var DECK_Y = 0.1;
   var PANE_CENTER_Y = 0.6;
@@ -5058,10 +5416,10 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
       } else gl.bufferSubData(gl.ARRAY_BUFFER, 0, data);
       this.count = data.length / this.stride;
     }
-    draw(mode) {
-      if (!this.count) return;
+    draw(mode, first = 0, count = this.count - first) {
+      if (!count) return;
       this.gl.bindVertexArray(this.vao);
-      this.gl.drawArrays(mode, 0, this.count);
+      this.gl.drawArrays(mode, first, count);
     }
   };
 
@@ -5143,7 +5501,7 @@ layout(location=0) in vec3 p;
 layout(location=1) in vec3 n;
 layout(location=2) in vec3 diagnostic;
 uniform mat4 vp;
-out vec3 world;
+centroid out vec3 world;
 out vec3 normal;
 out vec3 values;
 void main() {
@@ -5154,16 +5512,16 @@ void main() {
 }`;
   var glassFragment = `#version 300 es
 precision highp float;
-in vec3 world;
+centroid in vec3 world;
 in vec3 normal;
 in vec3 values;
 uniform vec3 eye;
-uniform vec3 viewport;
 uniform mat4 vp;
 uniform sampler2D scene;
-uniform sampler2D sceneDepth;
+uniform highp sampler2D sceneDepth;
 uniform float thickness;
 uniform int mode;
+uniform int fullStack;
 out vec4 outColor;
 ${studio}
 vec3 heat(float x) {
@@ -5171,14 +5529,17 @@ vec3 heat(float x) {
   return x<.5?mix(dark,mid,x*2.):mix(mid,hot,(x-.5)*2.);
 }
 void main() {
-  vec2 uv = gl_FragCoord.xy / viewport.xy;
-  if(gl_FragCoord.z > texture(sceneDepth,uv).r+.000004) discard;
+  // On an almost edge-on fracture wall the pixel centre may lie outside the
+  // multisample coverage. Take the depth at a covered point of the wall.
+  vec4 hit = vp * vec4(world,1.);
+  if(.5*hit.z/hit.w+.5 > texelFetch(sceneDepth,ivec2(gl_FragCoord.xy),0).r+.000004) discard;
   vec3 n = normalize(gl_FrontFacing ? normal : -normal);
   vec3 v = normalize(eye-world);
   if(dot(n,v)<0.) n=-n;
   float cosine = clamp(dot(v,n),.015,1.);
   float light = .63+.37*max(dot(n, normalize(vec3(-.56,.64,.72))),0.);
-  if (values.z > 1.5) {
+  bool polymer = values.z > 1.5;
+  if (polymer && (mode != 0 || fullStack == 0)) {
     outColor = vec4(vec3(.22,.47,.43)*light,1.);
   } else if (mode == 1) {
     outColor = vec4(heat(clamp(values.x/90.,0.,1.))*light,1.);
@@ -5188,7 +5549,7 @@ void main() {
     vec3 hue = .60+.31*cos(vec3(0.,2.094,4.188)+values.y*6.283);
     outColor = vec4(hue*(.69+.30*light),1.);
   } else {
-    const float ior = 1.52;
+    float ior = polymer ? 1.48 : 1.52;
     vec3 refracted = refract(-v,n,1./ior);
     float path = thickness / max(.17,dot(-refracted,n));
     vec4 displaced = vp * vec4(world + refracted*path,1.);
@@ -5201,7 +5562,7 @@ void main() {
     vec3 reflected = environment(reflect(-v,n));
     vec3 color = mix(absorbed,reflected,twoInterfaces);
     color += vec3(.018,.035,.033)*(1.-.4*cosine);
-    color = mix(color, max(color*.61,vec3(.15,.31,.28))+reflected*.11,values.z*.8);
+    if (!polymer) color = mix(color, max(color*.61,vec3(.15,.31,.28))+reflected*.11,values.z*.8);
     outColor = vec4(color,1.);
   }
 }`;
@@ -5218,15 +5579,18 @@ void main() {
   var lineFragment = `#version 300 es
 precision highp float;
 in float style;
-uniform sampler2D sceneDepth;
-uniform vec3 viewport;
+uniform highp sampler2D sceneDepth;
 uniform int mode;
+uniform int crackPass;
+uniform float transmission;
 out vec4 outColor;
 void main() {
-  if(gl_FragCoord.z > texture(sceneDepth,gl_FragCoord.xy/viewport.xy).r+.000025) discard;
+  if(gl_FragCoord.z > texelFetch(sceneDepth,ivec2(gl_FragCoord.xy),0).r+.000004) discard;
   if(mode==0 && (style<.5 || style>2.5)) discard;
+  bool cut = style > 1.5 && style < 2.5;
+  if((crackPass==1 && cut) || (crackPass==2 && !cut)) discard;
   if(mode==3 && style<.5) discard;
-  if(style>1.5) outColor=mode==0 ? vec4(.76,.89,.83,.54) : vec4(.81,.96,.87,.86);
+  if(style>1.5) outColor=mode==0 ? vec4(.76,.89,.83,.54*transmission) : vec4(.81,.96,.87,.86);
   else if(style>.5) outColor=vec4(.49,.75,.68,.72);
   else if(mode==1) outColor=vec4(.032,.08,.10,.43);
   else outColor=vec4(.47,.77,.70,.42);
@@ -5566,28 +5930,49 @@ void main() { outColor = texture(scene, uv); }`;
       gl.bindTexture(gl.TEXTURE_2D, this.sceneDepth);
       this.glass.use();
       this.glass.matrix("vp", vp);
-      this.glass.vec3("viewport", [width, height, 1]);
       this.glass.vec3("eye", eye);
-      this.glass.float("thickness", config.thickness);
+      const layers = frame.geometry.layers;
+      const opticalStack = mode === 0 && !!layers;
+      const stackDepth = config.thickness + config.rearThickness + config.filmThickness;
+      const plyThickness = frame.geometry.selected === "rear" ? config.rearThickness : config.thickness;
+      this.glass.float("thickness", opticalStack ? stackDepth : plyThickness);
+      this.glass.int("fullStack", Number(!!layers));
       this.glass.int("scene", 0);
       this.glass.int("sceneDepth", 1);
       this.glass.int("mode", mode);
       this.sheetGeometry.draw(gl.TRIANGLES);
       this.lines.use();
       this.lines.matrix("vp", vp);
-      this.lines.vec3("viewport", [width, height, 1]);
       this.lines.int("sceneDepth", 1);
       this.lines.int("mode", mode);
+      this.lines.int("crackPass", opticalStack ? 1 : 0);
+      this.lines.float("transmission", 1);
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
       gl.depthMask(false);
       this.lineGeometry.draw(gl.LINES);
+      if (opticalStack) {
+        gl.disable(gl.DEPTH_TEST);
+        this.lines.int("crackPass", 2);
+        const near = eye[2] >= 0 ? "front" : "rear", far = near === "front" ? "rear" : "front";
+        const cover = near === "front" ? config.thickness : config.rearThickness;
+        const drawCuts = (layer, path) => {
+          const [, , start, end] = layers[layer];
+          this.lines.float("transmission", path ? 0.92 * Math.exp(-5.9 * path) : 1);
+          this.lineGeometry.draw(gl.LINES, start / 4, (end - start) / 4);
+        };
+        drawCuts(far, cover + config.filmThickness);
+        drawCuts("film", cover);
+        drawCuts(near, 0);
+        gl.enable(gl.DEPTH_TEST);
+      }
       gl.depthMask(true);
     }
   };
 
   // src/projection.ts
-  function glassColor(mode, stress, hue, wall, light, cosine) {
+  function glassColor(mode, stress, hue, wall, light, cosine, opticalStack) {
+    if (wall > 1.5 && opticalStack) return "rgba(150,192,180,.06)";
     if (wall > 1.5) return "hsl(173 33% " + light * 36 + "%)";
     if (mode === 1) {
       const level = Math.max(0, Math.min(1, stress / 90));
@@ -5635,6 +6020,7 @@ void main() { outColor = texture(scene, uv); }`;
       }
       ctx.stroke();
       if (view.newConfig) this.stand = room(config);
+      const opticalStack = mode === 0 && !!frame.geometry.layers;
       const faces = [];
       const collect = (data, glass) => {
         const stride = glass ? 9 : 10;
@@ -5648,12 +6034,21 @@ void main() { outColor = texture(scene, uv); }`;
           if (Math.min(a[2], b[2], c[2]) <= 0.04) continue;
           const light = 0.66 + 0.34 * Math.max(0, -0.56 * nx + 0.64 * ny + 0.72 * nz);
           const cosine = Math.min(1, Math.abs(nx * (eye[0] - x) + ny * (eye[1] - y) + nz * (eye[2] - z)) / Math.hypot(eye[0] - x, eye[1] - y, eye[2] - z));
-          const fill = glass ? glassColor(mode, data[i + 6], data[i + 7], data[i + 8], light, cosine) : "rgb(" + [6, 7, 8].map((channel) => Math.round(365 * light * data[i + channel])).join(" ") + ")";
+          const fill = glass ? glassColor(mode, data[i + 6], data[i + 7], data[i + 8], light, cosine, opticalStack) : "rgb(" + [6, 7, 8].map((channel) => Math.round(365 * light * data[i + channel])).join(" ") + ")";
           faces.push({ a, b, c, depth: (a[2] + b[2] + c[2]) / 3, fill });
         }
       };
       collect(this.stand, false);
       collect(frame.geometry.surfaces, true);
+      const lines = frame.geometry.lines;
+      if (opticalStack) {
+        for (let i = 0; i < lines.length; i += 8) {
+          if (lines[i + 3] !== 2) continue;
+          const a = project2(lines[i], lines[i + 1], lines[i + 2]);
+          const b = project2(lines[i + 4], lines[i + 5], lines[i + 6]);
+          faces.push({ a, b, depth: 0.5 * (a[2] + b[2]), stroke: "#c3e3d4a0" });
+        }
+      }
       faces.sort((a, b) => b.depth - a.depth);
       const ball = project2(config.aimX, PANE_CENTER_Y + config.aimY, frame.sphereZ);
       let drawBall = config.load === "impact" && ball[2] > 0.04;
@@ -5671,8 +6066,18 @@ void main() { outColor = texture(scene, uv); }`;
         ctx.fill();
         drawBall = false;
       };
-      for (const { a, b, c, depth, fill } of faces) {
+      for (const item of faces) {
+        const { a, b, depth } = item;
         if (drawBall && ball[2] >= depth) sphere2();
+        if ("stroke" in item) {
+          ctx.strokeStyle = item.stroke;
+          ctx.lineWidth = 0.9;
+          ctx.beginPath();
+          segment(a, b);
+          ctx.stroke();
+          continue;
+        }
+        const { c, fill } = item;
         ctx.fillStyle = fill;
         ctx.beginPath();
         ctx.moveTo(a[0], a[1]);
@@ -5681,8 +6086,8 @@ void main() { outColor = texture(scene, uv); }`;
         ctx.closePath();
         ctx.fill();
       }
-      const lines = frame.geometry.lines;
       for (const style of [0, 1, 2, 3]) {
+        if (style === 2 && opticalStack) continue;
         if (style === 0 && (mode === 0 || mode === 3)) continue;
         if (style === 3 && mode === 0) continue;
         ctx.strokeStyle = ["#61908480", "#82a99f", mode === 0 ? "#c3e3d48a" : "#d7f4e2", "#d7f4e2"][style];
@@ -5702,7 +6107,7 @@ void main() { outColor = texture(scene, uv); }`;
   function selectLayer(geometry, layer) {
     if (!geometry.layers || layer === "all") return geometry;
     const [a, b, c, d] = geometry.layers[layer];
-    return { surfaces: geometry.surfaces.subarray(a, b), lines: geometry.lines.subarray(c, d) };
+    return { selected: layer, surfaces: geometry.surfaces.subarray(a, b), lines: geometry.lines.subarray(c, d) };
   }
 
   // src/ui.ts
@@ -6042,6 +6447,8 @@ void main() { outColor = texture(scene, uv); }`;
     ["frontBroken", "frontBrokenEdges"],
     ["rearBroken", "rearBrokenEdges"],
     ["retained", "retainedGlassParts"],
+    ["frontExtensions", "frontTipExtensions"],
+    ["rearExtensions", "rearTipExtensions"],
     ["residualEnergy", "residualEnergy_J"],
     ["releasedEnergy", "releasedEnergy_J"],
     ["filmMass", "filmMass_kg"],
@@ -6417,6 +6824,7 @@ void main() { outColor = texture(scene, uv); }`;
       byId("detail-residual").textContent = sample ? fixed(sample.residualEnergy, 3) + " Дж" : "—";
       byId("detail-released").textContent = sample ? fixed(sample.releasedEnergy, 3) + " Дж" : "—";
       byId("detail-plies").textContent = sample ? sample.frontBroken + " / " + sample.rearBroken : "—";
+      byId("detail-growth").textContent = sample ? sample.frontExtensions + " / " + sample.rearExtensions : "—";
       byId("detail-retained").textContent = sample ? String(sample.retained) : "—";
       byId("detail-tears").textContent = sample ? String(sample.filmTears) : "—";
       byId("detail-dissipation").textContent = sample ? fixed(sample.interlayerDissipation, 4) + " Дж" : "—";
