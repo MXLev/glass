@@ -113,11 +113,27 @@ h3 { font-size: 14px; }
 .reticle::after,.reticle::before { content: ""; position: absolute; background: #d7fbe4; }
 .reticle::before { width: 6px; height: 1px; left: 5px; top: 7.5px; }
 .reticle::after { height: 6px; width: 1px; left: 7.5px; top: 5px; }
+#flight-guide { position: absolute; inset: 0; pointer-events: none; color: #ffd68e; }
+#flight-guide i { position: absolute; display: block; filter: drop-shadow(0 1px 2px #181810); }
+#flight-start, #flight-target { border: 2px solid currentColor; transform: translate(-50%, -50%); border-radius: 50%; }
+#flight-start { width: 7px; height: 7px; background: #483f2c; }
+#flight-line { height: 0; border-top: 2px dashed currentColor; transform-origin: left center; }
+#flight-line::after { position: absolute; content: ""; right: 0; top: -4px; width: 6px; height: 6px; border: solid currentColor; border-width: 2px 2px 0 0; transform: rotate(45deg); }
+#flight-target { width: 19px; height: 19px; }
+#flight-target::after { content: "×"; display: grid; height: 100%; place-items: center; font: 15px/1 var(--mono); }
+#flight-guide[data-axial="true"] #flight-line { visibility: hidden; }
+#flight-guide[data-opening="true"] #flight-target { border-style: dashed; }
+#flight-info { width: 100%; color: #ecd1a9; }
+#preview-control { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+#show-preview { accent-color: #e7c088; }
 .scene-error { position: absolute; top: 34%; left: 15%; right: 15%; padding: 18px; border: 1px solid #745648; background: #241e1b; color: var(--rust); }
 .transport { display: flex; align-items: center; gap: 7px; padding: 10px 13px; border-top: 1px solid var(--line); }
 .transport button, .speed-label, .transport select { font-size: 12px; }
 .transport button > span[aria-hidden] { margin-right: 3px; }
 .transport-run { min-width: 102px; }
+.reset-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 0 13px 10px; }
+.reset-controls button { min-height: 28px; font-size: 12px; }
+#reset-status { color: var(--mint); font-size: 12px; }
 .separator { width: 1px; height: 20px; background: var(--line); margin: 0 4px; }
 .speed-label { color: var(--muted); display: flex; align-items: center; gap: 6px; }
 .speed-label select { color: var(--text); min-height: 30px; font-family: var(--mono); }
@@ -260,6 +276,7 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
   .view-top { top: 9px; }
   .scene-tag { font-size: 9px; }
   .transport { gap: 5px; padding: 7px; flex-wrap: wrap; }
+  .reset-controls { padding: 0 7px 7px; }
   .transport button { padding-inline: 7px; }
   .transport-run { min-width: 86px; }
   .separator { display: none; }
@@ -288,7 +305,7 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
       <button id="nav-scene" type="button" aria-current="page">Симуляция</button>
       <button id="nav-validation" type="button">Validation Lab</button>
     </nav>
-    <div class="runtime"><span class="live-dot"></span> Локальный расчёт <span class="version">v0.2.1</span></div>
+    <div class="runtime"><span class="live-dot"></span> Локальный расчёт <span class="version">v0.2.2</span></div>
   </header>
   <main class="workspaces">
     <section id="workspace-scene" aria-labelledby="scene-title">
@@ -296,6 +313,8 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
         <div><h1 id="scene-title">Испытательный стенд</h1><p><span id="sample-description">Отожжённое стекло</span> <a class="material-comparison" href="#validation/same-impact">Сравнить материалы</a></p></div>
         <label class="preset">Сценарий <select id="preset">
           <option value="center">Удар вблизи центра</option><option value="side">Удар у края</option><option value="elastic">Плавное нагружение</option><option value="tempered">Удар по закалённому стеклу</option><option value="laminated">Удар по триплексу</option><option value="custom" disabled>Своя конфигурация</option>
+          <option value="tearable">Разрыв плёнки триплекса</option>
+          <option value="temperedSide">Закалённое с боковыми опорами</option>
         </select></label>
       </div>
 
@@ -315,6 +334,9 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
               <canvas id="viewport" aria-label="Трёхмерный испытательный стенд. Нажатие на пластину выбирает точку нагрузки, перетаскивание поворачивает камеру. Координаты также вводятся в параметрах." tabindex="0"></canvas>
               <div class="view-top"><span class="scene-tag"><i id="phase-dot"></i><span id="scene-status" aria-live="polite">Готов к запуску</span></span><span id="scene-dimensions" class="scene-tag mono"></span></div>
               <span id="aim-marker" class="reticle" aria-hidden="true" hidden></span>
+              <div id="flight-guide" aria-hidden="true" hidden>
+                <i id="flight-line"></i><i id="flight-start"></i><i id="flight-target"></i>
+              </div>
               <div id="renderer-error" class="scene-error" role="alert" hidden></div>
               <div class="view-bottom">
                 <div class="camera-control">
@@ -327,17 +349,24 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
             </div>
             <div class="specimen-controls">
               <output id="pick-status" aria-live="polite"></output>
+              <label id="preview-control"><input type="checkbox" id="show-preview" checked> Траектория броска</label>
               <label id="layer-control" hidden>Показать <select id="layer-view"><option value="all">Всю сборку</option><option value="front">Передний лист</option><option value="film">Плёнку PVB</option><option value="rear">Задний лист</option></select></label>
+              <output id="flight-info" aria-live="polite" hidden></output>
             </div>
             <div class="transport">
               <button id="run" class="primary transport-run" type="button"><span id="run-icon" aria-hidden="true">▶</span><span id="run-text">Запустить</span></button>
               <button id="step" type="button" title="Один шаг физики (4,167 мс)"><span aria-hidden="true">▸│</span> Шаг</button>
-              <button id="reset" type="button"><span aria-hidden="true">↺</span> Сброс</button>
               <span class="separator"></span>
               <label class="speed-label">Скорость <select id="playback-speed">
                 <option value="1">1×</option><option value=".5">½×</option><option value=".25" selected>¼×</option><option value=".1">¹⁄₁₀×</option><option value=".025">¹⁄₄₀×</option>
               </select></label>
               <output id="sim-time" class="elapsed mono">0,000 с</output>
+            </div>
+            <div class="reset-controls" role="group" aria-label="Сброс опыта">
+              <button id="reset-sphere" type="button" title="Вернуть сферу на старт для повторного удара по тому же стеклу">Вернуть сферу</button>
+              <button id="reset-glass" type="button" title="Установить целый образец того же материала">Восстановить стекло</button>
+              <button id="reset" type="button" title="Начать с нулевого времени с выбранными параметрами">Сбросить всё</button>
+              <output id="reset-status" aria-live="polite"></output>
             </div>
             <div id="simulation-error" class="lab-error" role="alert" hidden></div>
           </section>
@@ -362,6 +391,7 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
               <div class="panel-head"><h2 id="diagnostics-title">Диагностика</h2><button id="export-csv" type="button" title="Скачать измерения эксперимента">CSV ↓</button></div>
               <dl class="facts">
                 <div><dt>Элементы / узлы</dt><dd id="detail-mesh">—</dd></div>
+                <div id="sphere-stat"><dt>Сфера · Z / скорость Z</dt><dd id="detail-sphere">—</dd></div>
                 <div><dt>Подшаг, минимум</dt><dd id="detail-step">—</dd></div>
                 <div><dt>Первый разрыв</dt><dd id="detail-first">—</dd></div>
                 <div><dt>Длина трещин</dt><dd id="detail-length">—</dd></div>
@@ -370,6 +400,7 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
                 <div class="tempered-stat" hidden><dt>Высвобождено</dt><dd id="detail-released">—</dd></div>
                 <div class="film-stat" hidden><dt>Разрывы спереди / сзади</dt><dd id="detail-plies">—</dd></div>
                 <div class="film-stat" hidden><dt>Части на плёнке</dt><dd id="detail-retained">—</dd></div>
+                <div class="film-stat" hidden><dt>Разрывы плёнки</dt><dd id="detail-tears">—</dd></div>
                 <div class="film-stat" hidden><dt>Диссипация PVB</dt><dd id="detail-dissipation">—</dd></div>
               </dl>
             </section>
@@ -391,6 +422,7 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
               <div class="form-row" id="ply-field" hidden><label for="cfg-treatment">Закалка листов</label><select id="cfg-treatment"><option value="none">Оба отожжённые</option><option value="front">Передний</option><option value="rear">Задний</option><option value="both">Оба закалённые</option></select></div>
               <div class="form-row" id="tempering-field" hidden><label for="cfg-compression">Сжатие поверхности</label><span class="input-unit"><input id="cfg-compression" name="surfaceCompression" type="number" min="30" max="150" step="1"><span>МПа</span></span></div>
               <div class="form-row" id="film-field" hidden><label for="cfg-film">Толщина PVB</label><span class="input-unit"><input id="cfg-film" name="filmThickness" type="number" min=".38" max="2.28" step=".01"><span>мм</span></span></div>
+              <div class="form-row" id="tear-field" hidden><label for="cfg-film-failure">Разрыв плёнки PVB</label><select id="cfg-film-failure"><option value="continuous">Отключён</option><option value="tearable">При растяжении 270%</option></select></div>
               <div class="form-row"><label for="cfg-support">Опоры</label><select id="cfg-support" name="support"><option value="all">По периметру</option><option value="sides">По бокам</option></select></div>
             </fieldset>
             <fieldset class="fieldset">
@@ -480,6 +512,7 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
   };
   var DEFAULT = Object.freeze({
     material: "annealed",
+    filmFailure: "continuous",
     surfaceCompression: 75e6,
     filmThickness: 76e-5,
     rearThickness: 3e-3,
@@ -508,7 +541,9 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
     side: { ...DEFAULT, support: "sides", aimX: -0.275, aimY: 0.12 },
     elastic: { ...DEFAULT, load: "ramp", loadN: 65, aimX: 0, aimY: 0 },
     tempered: { ...DEFAULT, material: "tempered", thickness: 4e-3, mass: 0.65 },
-    laminated: { ...DEFAULT, material: "laminated", thickness: 3e-3 }
+    temperedSide: { ...DEFAULT, material: "tempered", support: "sides", speed: 12, mass: 1.2, radius: 0.021, aimX: 0.099896, aimY: 0.095371 },
+    laminated: { ...DEFAULT, material: "laminated", thickness: 3e-3 },
+    tearable: { ...DEFAULT, material: "laminated", filmFailure: "tearable", load: "ramp", loadN: 2500, aimX: 0, aimY: 0 }
   };
   var ranges = {
     surfaceCompression: [3e7, 15e7],
@@ -535,6 +570,7 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
     if (typeof raw !== "object" || raw === null) throw new Error("Ожидался объект конфигурации.");
     const data = {
       material: DEFAULT.material,
+      filmFailure: DEFAULT.filmFailure,
       surfaceCompression: DEFAULT.surfaceCompression,
       filmThickness: DEFAULT.filmThickness,
       rearThickness: DEFAULT.rearThickness,
@@ -553,6 +589,7 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
     if (data.support !== "all" && data.support !== "sides") throw new Error("Неизвестная опора.");
     if (data.load !== "impact" && data.load !== "ramp") throw new Error("Неизвестное нагружение.");
     if (typeof data.material !== "string" || !Object.hasOwn(MATERIALS, data.material)) throw new Error("Неизвестный материал.");
+    if (data.filmFailure !== "continuous" && data.filmFailure !== "tearable") throw new Error("Неизвестный режим разрыва PVB.");
     if (typeof data.plyTreatment !== "string" || !["none", "front", "rear", "both"].includes(data.plyTreatment)) throw new Error("Неизвестная обработка листов.");
     const config = Object.fromEntries(Object.keys(DEFAULT).map((key) => [key, data[key]]));
     if (Math.abs(config.aimX) > config.width / 2 || Math.abs(config.aimY) > config.height / 2) {
@@ -563,8 +600,98 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
   function frontSurfaceZ(config) {
     return config.material === "laminated" ? config.thickness + config.filmThickness / 2 : config.thickness / 2;
   }
+  function sphereLaunchZ(config) {
+    return frontSurfaceZ(config) + config.radius + APPROACH;
+  }
   function plateRigidity(config) {
     return config.young * config.thickness ** 3 / (12 * (1 - config.poisson ** 2));
+  }
+
+  // src/triangulate.ts
+  function specimenTriangles(width, height, columns, random) {
+    const h = width / columns, rows = Math.max(3, Math.round(height / h));
+    const dx = width / columns, dy = height / rows;
+    const points = [];
+    const bins = /* @__PURE__ */ new Map();
+    const stride = columns + 5;
+    const bin = (x, y) => Math.floor(x / h) + stride * Math.floor(y / h);
+    const insert = (x, y) => {
+      const point = { x: x - width / 2, y: y - height / 2 };
+      points.push(point);
+      const key = bin(x, y), bucket = bins.get(key);
+      if (bucket) bucket.push(point);
+      else bins.set(key, [point]);
+    };
+    for (let i = 0; i <= columns; i++) {
+      const x = i === columns ? width : i * dx;
+      insert(x, 0);
+      insert(x, height);
+    }
+    for (let j = 1; j < rows; j++) {
+      insert(0, j * dy);
+      insert(width, j * dy);
+    }
+    const count = Math.round(width * height / (Math.sqrt(3) * h * h / 2) + points.length / 2 + 1);
+    const margin = Math.min(dx, dy) / 2;
+    while (points.length < count) {
+      let best = -1, bestX = 0, bestY = 0;
+      for (let attempt = 0; attempt < 16; attempt++) {
+        const x = margin + random() * (width - 2 * margin), y = margin + random() * (height - 2 * margin);
+        const key = bin(x, y);
+        let dist = 4 * h * h;
+        for (let by = -2; by <= 2; by++) for (let bx = -2; bx <= 2; bx++) {
+          const neighbours = bins.get(key + bx + by * stride);
+          if (neighbours) for (const p of neighbours) dist = Math.min(dist, (x - width / 2 - p.x) ** 2 + (y - height / 2 - p.y) ** 2);
+        }
+        if (dist > best) {
+          best = dist;
+          bestX = x;
+          bestY = y;
+        }
+      }
+      insert(bestX, bestY);
+    }
+    return { points, faces: delaunay(points, Math.max(width, height)) };
+  }
+  function delaunay(points, extent) {
+    const n = points.length, r = 32 * extent;
+    const sites = [...points, { x: -r, y: -r }, { x: r, y: -r }, { x: 0, y: r }];
+    function circle(a, b, c) {
+      const p = sites[a], q = sites[b], s = sites[c];
+      const u = q.x - p.x, v = q.y - p.y, w = s.x - p.x, t = s.y - p.y;
+      const det = 2 * (u * t - v * w);
+      if (Math.abs(det) < 1e-14 * extent * extent) return;
+      const l = u * u + v * v, k = w * w + t * t;
+      const cx = (t * l - v * k) / det, cy = (u * k - w * l) / det;
+      return { face: [a, b, c], x: p.x + cx, y: p.y + cy, r2: cx * cx + cy * cy };
+    }
+    let open = [circle(n, n + 1, n + 2)];
+    const done = [];
+    for (const i of points.map((_, i2) => i2).sort((a, b) => points[a].x - points[b].x || points[a].y - points[b].y)) {
+      const p = points[i], rim = /* @__PURE__ */ new Map(), keep = [];
+      for (const tri of open) {
+        const x = p.x - tri.x, y = p.y - tri.y;
+        if (x > 0 && x * x > tri.r2 + 1e-13) {
+          done.push(tri.face);
+          continue;
+        }
+        if (x * x + y * y > tri.r2 + 1e-13) {
+          keep.push(tri);
+          continue;
+        }
+        for (let j = 0; j < 3; j++) {
+          const a = tri.face[j], b = tri.face[(j + 1) % 3], key = Math.min(a, b) * sites.length + Math.max(a, b);
+          if (!rim.delete(key)) rim.set(key, [a, b]);
+        }
+      }
+      for (const [a, b] of rim.values()) {
+        const tri = circle(a, b, i);
+        if (tri) keep.push(tri);
+      }
+      open = keep;
+    }
+    done.push(...open.map((tri) => tri.face));
+    return done.filter((face) => face.every((vertex) => vertex < n));
   }
 
   // src/mesh.ts
@@ -577,14 +704,14 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
       return ((value ^ value >>> 15) >>> 0) / 4294967296;
     };
   }
-  function makeMesh(config, jitter = 0.11) {
+  function makeMesh(config, jitter) {
     const { width, height, columns, thickness, density, toughness, flaw, young, support } = config;
     const dx = width / columns;
     const rows = Math.max(4, Math.round(height / (dx * Math.sqrt(3) / 2)));
     const points = [];
     const index = [];
     const random = randomSequence(config.seed);
-    for (let r = 0; r <= rows; r++) {
+    if (jitter !== void 0) for (let r = 0; r <= rows; r++) {
       const staggered = r % 2 === 1;
       const count = columns + (staggered ? 2 : 1);
       const row = [];
@@ -607,7 +734,11 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
       if (Math.abs(cross2) < dx * dx * 0.04) throw new Error("Вырожденный элемент сетки.");
       faces.push({ vertices: cross2 > 0 ? [a, b, c] : [a, c, b], edges: [-1, -1, -1], area: Math.abs(cross2) / 2 });
     }
-    for (let r = 0; r < rows; r++) {
+    if (jitter === void 0) {
+      const sample = specimenTriangles(width, height, columns, random);
+      points.push(...sample.points);
+      for (const [a, b, c] of sample.faces) triangle(a, b, c);
+    } else for (let r = 0; r < rows; r++) {
       const flat = index[r + r % 2];
       const staggered = index[r + 1 - r % 2];
       for (let c = 0; c < columns; c++) triangle(flat[c], flat[c + 1], staggered[c + 1]);
@@ -914,6 +1045,80 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
     }
   }
 
+  // src/film-tear.ts
+  var PVB_BREAK_STRAIN = 2.7;
+  var LIMIT_SLOPE = Math.sqrt((1 + PVB_BREAK_STRAIN) ** 2 - 1);
+  var FilmTears = class {
+    mesh;
+    broken;
+    bodies;
+    local;
+    topology;
+    count = 0;
+    gradient;
+    minRange;
+    constructor(layers, areaDensity) {
+      const ply = layers.ply, faces = layers.faces.slice(0, ply.faces);
+      this.mesh = {
+        ...layers,
+        ply: void 0,
+        faces,
+        edges: layers.edges.slice(0, ply.edges),
+        cornerVertex: layers.cornerVertex.slice(0, 3 * ply.faces),
+        totalMass: areaDensity * layers.area,
+        cornerMass: Float64Array.from({ length: 3 * ply.faces }, (_, c) => areaDensity * faces[Math.floor(c / 3)].area / 3)
+      };
+      this.broken = new Uint8Array(ply.edges);
+      this.bodies = new Array(ply.faces);
+      this.local = new Array(3 * ply.faces);
+      this.topology = partition(this.mesh, this.broken);
+      this.gradient = new Float64Array(6 * ply.faces);
+      let largest = 0;
+      for (const [f, face] of faces.entries()) for (let k = 0; k < 3; k++) {
+        const [a, b, c] = [k, (k + 1) % 3, (k + 2) % 3].map((j) => layers.points[face.vertices[j]]);
+        const edge = layers.edges[face.edges[k]], invH = edge.length / (2 * face.area);
+        const s = ((b.x - a.x) * (c.x - a.x) + (b.y - a.y) * (c.y - a.y)) / edge.length ** 2;
+        const i = 2 * (3 * f + k);
+        this.gradient[i] = invH;
+        this.gradient[i + 1] = s;
+        largest = Math.max(largest, invH * (1 + Math.abs(s) + Math.abs(1 - s)) / 2);
+      }
+      this.minRange = LIMIT_SLOPE / largest;
+    }
+    split(z) {
+      let lo = Infinity, hi = -Infinity;
+      for (const value of z) {
+        lo = Math.min(lo, value);
+        hi = Math.max(hi, value);
+      }
+      if (hi - lo < this.minRange) return false;
+      const nodes = this.topology.cornerNode, before = this.count;
+      for (let f = 0; f < this.mesh.faces.length; f++) {
+        if (this.bodies[f]) continue;
+        const edges = this.mesh.faces[f].edges, first = 3 * f;
+        for (let k = 0; k < 3; k++) {
+          const e = edges[k];
+          if (this.broken[e] || this.mesh.edges[e].faces[1] < 0) continue;
+          const c = first + k, a = z[nodes[c]], b = z[nodes[first + (k + 1) % 3]], opposite = z[nodes[first + (k + 2) % 3]];
+          const slope = (opposite - a - this.gradient[2 * c + 1] * (b - a)) * this.gradient[2 * c];
+          if (Math.abs(slope) >= LIMIT_SLOPE) {
+            this.broken[e] = 1;
+            this.count++;
+          }
+        }
+      }
+      if (before === this.count) return false;
+      this.topology = partition(this.mesh, this.broken);
+      return true;
+    }
+    freePackages(glassBroken) {
+      if (!this.count) return [];
+      const n = this.broken.length;
+      const cut = this.broken.map((value, i) => value && glassBroken[i] && glassBroken[i + n]);
+      return partition(this.mesh, cut).components.filter((c) => !c.supported && !this.bodies[c.faces[0]]).map((c) => c.faces);
+    }
+  };
+
   // src/interlayer.ts
   var PVB_DENSITY = 1070;
   var BOND_MODULUS = 1e6;
@@ -926,9 +1131,11 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
     force;
     pinned;
     totalMass;
+    flexibleMass;
     gravityEnergy;
     stiffnessBound;
     dampingBound;
+    tears;
     inverse;
     endA;
     endB;
@@ -937,6 +1144,7 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
     stiffnessPerArea;
     viscosityPerArea;
     vertex = new Int32Array();
+    glassNode;
     bondK = new Float64Array();
     bondC = new Float64Array();
     retained = 0;
@@ -962,6 +1170,7 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
         for (const v of face.vertices) this.mass[v] += areaDensity * face.area / 3;
       }
       this.totalMass = this.mass.reduce((a, b) => a + b, 0);
+      this.flexibleMass = this.totalMass;
       this.gravityEnergy = this.mass.reduce((sum, m, v) => sum + m * STANDARD_GRAVITY * (PANE_CENTER_Y + mesh.points[v].y - DECK_Y), 0);
       this.endA = new Int32Array(ply.edges);
       this.endB = new Int32Array(ply.edges);
@@ -987,8 +1196,87 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
       const massFactor = Math.max(4 / areaDensity, 2 / (config.density * Math.min(config.thickness, config.rearThickness)));
       this.stiffnessBound = this.stiffnessPerArea * massFactor + axialRows.reduce((max, k, i) => Math.max(max, k * this.inverse[i]), 0);
       this.dampingBound = this.viscosityPerArea * massFactor;
+      if (config.filmFailure === "tearable") {
+        this.tears = new FilmTears(mesh, areaDensity);
+        this.applyTopology(mesh.cornerVertex);
+      }
+    }
+    nodeAt(corner) {
+      return this.tears?.topology.cornerNode[corner] ?? this.mesh.cornerVertex[corner];
+    }
+    movingInBody(i) {
+      return !!this.tears && !!this.tears.bodies[this.tears.topology.nodeFace[i]];
+    }
+    cornerPosition(corner) {
+      const body = this.tears?.bodies[Math.floor(corner / 3)];
+      if (body) return add(body.position, rotate(body.orientation, this.tears.local[corner]));
+      const p = this.mesh.points[this.mesh.cornerVertex[corner]];
+      return [p.x, p.y + PANE_CENTER_Y, this.z[this.nodeAt(corner)]];
+    }
+    split() {
+      if (!this.tears) return false;
+      const old = this.tears.topology.cornerNode;
+      if (!this.tears.split(this.z)) return false;
+      this.applyTopology(old);
+      return true;
+    }
+    applyTopology(old) {
+      const tears = this.tears, top = tears.topology, faces = tears.mesh.faces;
+      this.mass = top.nodeMass;
+      this.pinned = top.pinned;
+      const z = new Float64Array(this.mass.length), vz = new Float64Array(z.length);
+      for (const [c, n] of top.cornerNode.entries()) {
+        z[n] = this.z[old[c]];
+        vz[n] = this.vz[old[c]];
+      }
+      this.z = z;
+      this.vz = vz;
+      this.force = new Float64Array(z.length);
+      this.inverse = this.mass.map((m, i) => this.pinned[i] ? 0 : 1 / m);
+      const size = 3 * faces.length, rows = new Float64Array(z.length);
+      this.endA = new Int32Array(size);
+      this.endB = new Int32Array(size);
+      this.axial = new Float64Array(size);
+      this.length = new Float64Array(size);
+      for (const [f, face] of faces.entries()) for (let k = 0; k < 3; k++) {
+        const c = 3 * f + k, a = top.cornerNode[c], b = top.cornerNode[3 * f + (k + 1) % 3];
+        this.endA[c] = a;
+        this.endB[c] = b;
+        const rest = this.length[c] = tears.mesh.edges[face.edges[k]].length;
+        const stiffness = this.axial[c] = MEMBRANE_MODULUS * this.config.filmThickness * face.area / (3 * rest * rest);
+        rows[a] += 2 * stiffness;
+        rows[b] += 2 * stiffness;
+      }
+      const massFactor = this.dampingBound / this.viscosityPerArea;
+      this.stiffnessBound = this.stiffnessPerArea * massFactor + rows.reduce((max, k, i) => Math.max(max, k * this.inverse[i]), 0);
     }
     rebind(topology) {
+      if (this.tears) {
+        const tears = this.tears, n = 3 * tears.mesh.faces.length;
+        const pairs = /* @__PURE__ */ new Map();
+        this.flexibleMass = 0;
+        this.gravityEnergy = 0;
+        for (let i = 0; i < this.mass.length; i++) {
+          if (this.movingInBody(i)) this.inverse[i] = 0;
+          else this.flexibleMass += this.mass[i];
+        }
+        for (const [c, g] of topology.cornerNode.entries()) {
+          const fc = c % n, f = Math.floor(fc / 3);
+          if (tears.bodies[f]) continue;
+          const p = this.nodeAt(fc), key = g * this.mass.length + p, area = tears.mesh.faces[f].area / 3;
+          const pair = pairs.get(key);
+          if (pair) pair.area += area;
+          else pairs.set(key, { g, p, area });
+          if (c < n) this.gravityEnergy += tears.mesh.cornerMass[fc] * STANDARD_GRAVITY * (PANE_CENTER_Y + tears.mesh.points[tears.mesh.cornerVertex[fc]].y - DECK_Y);
+        }
+        const bonds = Array.from(pairs.values());
+        this.glassNode = Int32Array.from(bonds, (b) => b.g);
+        this.vertex = Int32Array.from(bonds, (b) => b.p);
+        this.bondK = Float64Array.from(bonds, (b) => this.stiffnessPerArea * b.area);
+        this.bondC = Float64Array.from(bonds, (b) => this.viscosityPerArea * b.area);
+        this.retained = topology.components.filter((c) => !c.supported && !tears.bodies[c.faces[0] % tears.mesh.faces.length]).length;
+        return;
+      }
       this.vertex = new Int32Array(topology.nodeMass.length);
       this.bondK = new Float64Array(this.vertex.length);
       this.bondC = new Float64Array(this.vertex.length);
@@ -1007,16 +1295,18 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
     evaluate(z, vz, force) {
       this.force.fill(0);
       let energy = 0, power = 0, opening = 0;
-      for (let i = 0; i < z.length; i++) {
-        const j = this.vertex[i], d = z[i] - this.z[j], v = vz[i] - this.vz[j];
+      for (let i = 0; i < this.vertex.length; i++) {
+        const g = this.glassNode ? this.glassNode[i] : i;
+        const j = this.vertex[i], d = z[g] - this.z[j], v = vz[g] - this.vz[j];
         const f = this.bondK[i] * d + this.bondC[i] * v;
-        force[i] -= f;
+        force[g] -= f;
         this.force[j] += f;
         energy += 0.5 * this.bondK[i] * d * d;
         power += this.bondC[i] * v * v;
         opening = Math.max(opening, Math.abs(d));
       }
       for (let e = 0; e < this.length.length; e++) {
+        if (this.tears?.bodies[Math.floor(e / 3)]) continue;
         const a = this.endA[e], b = this.endB[e], dz = this.z[b] - this.z[a], rest = this.length[e];
         const stretched = Math.sqrt(rest * rest + dz * dz);
         const extension = dz * dz / (stretched + rest);
@@ -1031,14 +1321,14 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
     }
     drift(dt, damping) {
       for (let i = 0; i < this.z.length; i++) {
-        if (this.pinned[i]) continue;
+        if (!this.inverse[i]) continue;
         this.vz[i] = damping * this.vz[i] + dt * 0.5 * this.force[i] * this.inverse[i];
         this.z[i] += dt * this.vz[i];
       }
     }
     finishKick(half, damping) {
       for (let i = 0; i < this.vz.length; i++) {
-        if (!this.pinned[i]) this.vz[i] = damping * (this.vz[i] + half * this.force[i] * this.inverse[i]);
+        if (this.inverse[i]) this.vz[i] = damping * (this.vz[i] + half * this.force[i] * this.inverse[i]);
       }
     }
   };
@@ -1052,8 +1342,10 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
     reserve;
     treated;
     locked;
-    midX;
-    midY;
+    incident;
+    degree;
+    entry;
+    opened;
     compression;
     mesh;
     released = 0;
@@ -1068,16 +1360,19 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
       this.arrival = new Float64Array(mesh.edges.length).fill(Infinity);
       this.reserve = new Float64Array(mesh.edges.length);
       this.treated = new Uint8Array(mesh.edges.length);
-      this.midX = new Float64Array(mesh.edges.length);
-      this.midY = new Float64Array(mesh.edges.length);
+      this.incident = Array.from({ length: mesh.points.length * (mesh.ply ? 2 : 1) }, () => []);
+      this.degree = new Uint8Array(this.incident.length);
+      this.entry = new Int32Array(mesh.edges.length).fill(-1);
+      this.opened = new Uint8Array(mesh.edges.length);
       for (const [i, edge] of mesh.edges.entries()) {
         const backEdge = !!mesh.ply && i >= mesh.ply.edges;
         this.treated[i] = Number(backEdge ? rear : front);
         if (!this.treated[i]) continue;
         const energyPerArea = energyPerVolume * (backEdge ? config.rearThickness : config.thickness);
-        const [a, b] = edge.left.map((c) => mesh.points[mesh.cornerVertex[c]]);
-        this.midX[i] = (a.x + b.x) / 2;
-        this.midY[i] = (a.y + b.y) / 2;
+        if (edge.faces[1] >= 0) {
+          const offset = backEdge ? mesh.points.length : 0;
+          for (const c of edge.left.slice(0, 2)) this.incident[mesh.cornerVertex[c] + offset].push(i);
+        }
         for (const face of edge.faces) {
           if (face >= 0) this.reserve[i] += RELEASE_FRACTION * energyPerArea * mesh.faces[face].area / 3;
         }
@@ -1087,18 +1382,44 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
       const edge = this.mesh.edges[i];
       if (!this.treated[i]) return bendingStress >= edge.criticalStress && elastic >= edge.fractureWork;
       if (elastic + this.reserve[i] < edge.fractureWork) return false;
-      return bendingStress - this.compression >= edge.criticalStress || time >= this.arrival[i];
+      return bendingStress - this.compression >= edge.criticalStress || Number.isFinite(this.arrival[i]) && time >= this.arrival[i];
     }
     open(i, time) {
-      if (!this.treated[i]) return;
-      this.released += this.reserve[i];
+      if (!this.treated[i] || this.opened[i]) return;
+      this.opened[i] = 1;
+      const reserve = this.reserve[i];
+      this.released += reserve;
       this.reserve[i] = 0;
-      for (const face of this.mesh.edges[i].faces) {
-        if (face < 0) continue;
-        for (const next of this.mesh.faces[face].edges) {
-          if (next === i) continue;
-          const distance = Math.hypot(this.midX[next] - this.midX[i], this.midY[next] - this.midY[i]);
-          this.arrival[next] = Math.min(this.arrival[next], time + distance / FRONT_SPEED);
+      const mesh = this.mesh, edge = mesh.edges[i], offset = mesh.ply && i >= mesh.ply.edges ? mesh.points.length : 0;
+      const [a, b] = edge.left.map((c) => mesh.cornerVertex[c]);
+      const entry = time >= this.arrival[i] ? this.entry[i] : -1;
+      for (const [tip, back] of [[a, b], [b, a]]) {
+        const previous = this.degree[tip + offset]++;
+        if (tip === entry || previous > 0) continue;
+        const p = mesh.points[tip], q = mesh.points[back];
+        const dx = (p.x - q.x) / edge.length, dy = (p.y - q.y) / edge.length;
+        const candidates = [];
+        for (const next of this.incident[tip + offset]) {
+          if (this.opened[next]) continue;
+          const e = mesh.edges[next], v = mesh.cornerVertex[e.left[0]];
+          const other = mesh.points[v === tip ? mesh.cornerVertex[e.left[1]] : v];
+          const x = (other.x - p.x) / e.length, y = (other.y - p.y) / e.length, forward = dx * x + dy * y;
+          if (forward <= 0) continue;
+          const cost = e.fractureWork / ((1 + forward) * 0.5) ** 2;
+          candidates.push({ next, cost, side: Math.sign(dx * y - dy * x) });
+        }
+        candidates.sort((u, v) => u.cost - v.cost || u.next - v.next);
+        let budget = (reserve - edge.fractureWork) / (entry < 0 ? 2 : 1);
+        const sides = /* @__PURE__ */ new Set();
+        for (const { next, cost, side } of candidates) {
+          if (cost > budget || sides.has(side) || sides.size === 2) continue;
+          budget -= cost;
+          sides.add(side);
+          const arrival = time + 0.5 * (edge.length + mesh.edges[next].length) / FRONT_SPEED;
+          if (arrival < this.arrival[next]) {
+            this.arrival[next] = arrival;
+            this.entry[next] = tip;
+          }
         }
       }
     }
@@ -1107,13 +1428,93 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
     }
   };
 
+  // src/rail.ts
+  var RailMotion = class _RailMotion {
+    pivots = /* @__PURE__ */ new Map();
+    static bind(mesh, top, u, v, previous, old) {
+      const motion = new _RailMotion();
+      if (mesh.ply) return motion;
+      const supports = /* @__PURE__ */ new Map();
+      for (const edge of mesh.edges) {
+        if (!edge.supported) continue;
+        const component = top.faceComponent[edge.faces[0]];
+        const a = mesh.points[mesh.cornerVertex[edge.left[0]]], b = mesh.points[mesh.cornerVertex[edge.left[1]]];
+        const axis = a.x === b.x ? 0 : 1, origin = axis === 0 ? a.x : a.y;
+        const other = supports.get(component);
+        if (other === void 0) supports.set(component, { axis, origin });
+        else if (other && (axis !== other.axis || origin !== other.origin)) supports.set(component, null);
+      }
+      for (const [corner, node] of top.cornerNode.entries()) {
+        const rail = supports.get(top.faceComponent[Math.floor(corner / 3)]);
+        if (!rail || top.pinned[node] || motion.pivots.has(node)) continue;
+        const p = mesh.points[mesh.cornerVertex[corner]], span = (rail.axis === 0 ? p.x : p.y) - rail.origin;
+        if (!span) continue;
+        const inherited = previous.pivots.get(old.cornerNode[corner]);
+        if (inherited) {
+          motion.pivots.set(node, { ...inherited });
+          continue;
+        }
+        const radius = Math.sign(span) * Math.hypot(span, u[node]);
+        const angle = Math.atan(u[node] / span), cos = Math.cos(angle);
+        motion.pivots.set(node, { ...rail, span, radius, sin: Math.sin(angle), cos });
+        u[node] = radius * angle;
+        v[node] *= cos;
+      }
+      return motion;
+    }
+    update(u) {
+      for (const [i, p] of this.pivots) {
+        const angle = u[i] / p.radius;
+        p.sin = Math.sin(angle);
+        p.cos = Math.cos(angle);
+      }
+    }
+    z(i, u) {
+      const p = this.pivots.get(i);
+      return p ? p.radius * p.sin : u;
+    }
+    normal(i) {
+      return this.pivots.get(i)?.cos ?? 1;
+    }
+    position(i, point) {
+      const p = this.pivots.get(i);
+      if (p) {
+        point[p.axis] += p.radius * p.cos - p.span;
+        point[2] = p.radius * p.sin;
+      }
+      return point;
+    }
+    velocity(i, v) {
+      const result = [0, 0, v], p = this.pivots.get(i);
+      if (p) {
+        result[p.axis] = -p.sin * v;
+        result[2] = p.cos * v;
+      }
+      return result;
+    }
+    addGravity(force, mass) {
+      for (const [i, p] of this.pivots) if (p.axis === 1) force[i] += mass[i] * STANDARD_GRAVITY * p.sin;
+    }
+    potential(mass) {
+      let energy = 0;
+      for (const [i, p] of this.pivots) if (p.axis === 1) energy += mass[i] * STANDARD_GRAVITY * (p.radius * p.cos - p.span);
+      return energy;
+    }
+    reaction(force, vz, mass) {
+      let value = 0;
+      for (const [i, p] of this.pivots) value += (p.cos - 1) * force[i] - mass[i] * p.sin * vz[i] ** 2 / p.radius;
+      return value;
+    }
+  };
+
   // src/simulation.ts
   var STEP_SAFETY = 0.82;
+  var DISPERSIVE_STEP = 0.48;
   function isInTriangle(x, y, a, b, c) {
     const line = (p, q) => (q.x - p.x) * (y - p.y) - (q.y - p.y) * (x - p.x);
     return line(a, b) >= -1e-12 && line(b, c) >= -1e-12 && line(c, a) >= -1e-12;
   }
-  var Simulation = class {
+  var Simulation = class _Simulation {
     config;
     mesh;
     film;
@@ -1132,6 +1533,10 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
     sphereZ;
     sphereVz = 0;
     supportImpulse = 0;
+    options;
+    sphereRearmed = false;
+    waitingForFrontClearance = false;
+    rail = new RailMotion();
     zForce;
     inverseMass;
     damping;
@@ -1142,7 +1547,7 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
     activeCount = 0;
     candidates;
     candidateCount = 0;
-    aimFace;
+    aimFace = -1;
     weightByFace;
     contactNodes = [];
     contactWeights = [];
@@ -1166,6 +1571,7 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
     elasticEnergy = 0;
     constructor(raw, options = {}) {
       this.config = parseConfig(raw);
+      this.options = { ...options };
       this.damping = options.damping ?? AIR_DAMPING;
       this.fracture = options.fracture ?? true;
       this.refinement = options.refinement ?? 1;
@@ -1176,7 +1582,7 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
       if (this.config.material === "laminated") this.film = new Interlayer(this.config, this.mesh);
       if (this.config.material === "tempered" || this.film && this.config.plyTreatment !== "none") this.tempering = new Tempering(this.config, this.mesh);
       this.frontSurface = frontSurfaceZ(this.config);
-      const { faces, points, edges } = this.mesh;
+      const { faces, edges } = this.mesh;
       this.broken = new Uint8Array(edges.length);
       this.stress = new Float64Array(edges.length);
       this.bodyByFace = new Array(faces.length);
@@ -1189,18 +1595,30 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
       this.vz = new Float64Array(this.z.length);
       this.zForce = new Float64Array(this.z.length);
       this.inverseMass = new Float64Array(this.z.length);
-      const { aimX, aimY, radius } = this.config;
-      this.sphereZ = this.frontSurface + radius + APPROACH;
+      this.sphereZ = sphereLaunchZ(this.config);
+      this.weightByFace = new Float64Array(faces.length);
+      this.setFootprint();
+      this.rebuildCaches();
+    }
+    setFootprint() {
+      const { aimX, aimY, radius } = this.config, { faces, points } = this.mesh;
       this.aimFace = faces.findIndex(({ vertices: [i, j, k] }) => isInTriangle(aimX, aimY, points[i], points[j], points[k]));
       if (this.aimFace < 0) throw new Error("Точка воздействия не найдена в сетке.");
       const sigma = Math.max(0.55 * radius, 0.5 * this.config.width / this.config.columns);
-      this.weightByFace = Float64Array.from(faces, (face, index) => {
-        if (this.mesh.ply && index >= this.mesh.ply.faces) return 0;
+      for (let index = 0; index < (this.mesh.ply?.faces ?? faces.length); index++) {
+        const face = faces[index];
         const [a, b, c] = face.vertices.map((i) => points[i]);
         const x = (a.x + b.x + c.x) / 3, y = (a.y + b.y + c.y) / 3;
         const r2 = (x - aimX) ** 2 + (y - aimY) ** 2;
-        return r2 <= 9 * sigma ** 2 ? face.area * Math.exp(-r2 / (2 * sigma ** 2)) : 0;
-      });
+        this.weightByFace[index] = r2 <= 9 * sigma ** 2 ? face.area * Math.exp(-r2 / (2 * sigma ** 2)) : 0;
+      }
+    }
+    aimSphere(aimX, aimY) {
+      if (this.started || this.config.load !== "impact") throw new Error("Для нового прицела верните сферу на старт.");
+      const next = parseConfig({ ...this.config, aimX, aimY });
+      this.config.aimX = next.aimX;
+      this.config.aimY = next.aimY;
+      this.setFootprint();
       this.rebuildCaches();
     }
     get time() {
@@ -1209,12 +1627,55 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
     get stabilityStep() {
       return this.maxStep;
     }
+    contactSurfaceZ() {
+      if (!this.contactNodes.length) return null;
+      return this.frontSurface + this.contactDeflection();
+    }
+    contactDeflection() {
+      let position = 0;
+      for (let i = 0; i < this.contactNodes.length; i++) {
+        const node = this.contactNodes[i];
+        position += this.contactWeights[i] * this.rail.z(node, this.z[node]);
+      }
+      return position;
+    }
     start() {
       if (this.started) return;
-      if (this.ticks !== 0) throw new Error("Сбросьте образец перед новым экспериментом.");
+      if (this.ticks !== 0 && !this.sphereRearmed) throw new Error("Сбросьте образец перед новым экспериментом.");
       this.started = true;
       if (this.config.load === "impact") this.sphereVz = -this.config.speed;
-      this.evaluate(0, false);
+      if (this.sphereRearmed) {
+        this.evaluateLoad(this.time);
+        this.updateReaction();
+        this.sphereRearmed = false;
+      } else {
+        this.evaluate(this.time, false);
+      }
+    }
+    resetSphere() {
+      if (this.config.load !== "impact") throw new Error("Сфера доступна только при ударе.");
+      if (this.loadForce !== 0) {
+        this.distributeLoad(-this.loadForce);
+        this.loadForce = 0;
+        this.updateReaction();
+      }
+      this.sphereForce = this.loadForce = this.contactEnergy = this.framePeakForce = 0;
+      this.sphereZ = sphereLaunchZ(this.config);
+      this.sphereVz = 0;
+      this.started = false;
+      this.sphereRearmed = true;
+      this.waitingForFrontClearance = false;
+    }
+    withRestoredGlass() {
+      const fresh = new _Simulation(this.config, this.options);
+      fresh.ticks = this.ticks;
+      fresh.started = this.started;
+      fresh.sphereRearmed = this.sphereRearmed;
+      fresh.sphereZ = this.sphereZ;
+      fresh.sphereVz = this.sphereVz;
+      fresh.waitingForFrontClearance = this.config.load === "impact" && this.sphereZ < fresh.frontSurface + this.config.radius;
+      fresh.evaluate(fresh.time, false);
+      return fresh;
     }
     initializeDeflection(field) {
       if (this.started || this.ticks) throw new Error("Начальное смещение задаётся до первого шага.");
@@ -1225,14 +1686,17 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
       }
       if (this.z.some((value) => !Number.isFinite(value))) throw new Error("Начальный прогиб должен быть конечным.");
       if (this.film) {
-        for (const [i, p] of this.mesh.points.entries()) this.film.z[i] = this.film.pinned[i] ? 0 : field(p.x, p.y);
+        for (let c = 0; c < 3 * this.mesh.ply.faces; c++) {
+          const i = this.film.nodeAt(c), p = this.mesh.points[this.mesh.cornerVertex[c]];
+          this.film.z[i] = this.film.pinned[i] ? 0 : field(p.x, p.y);
+        }
       }
       this.evaluate(0, false);
     }
     rebuildCaches() {
       const { cornerNode, nodeMass, pinned, faceComponent, components, nodeFace } = this.topology;
       const boundedRow = new Float64Array(nodeMass.length);
-      this.inverseMass = nodeMass.map((m, id) => pinned[id] || !this.film && !components[faceComponent[nodeFace[id]]].supported ? 0 : 1 / m);
+      this.inverseMass = nodeMass.map((m, id) => pinned[id] || this.bodyByFace[nodeFace[id]] || !this.film && !components[faceComponent[nodeFace[id]]].supported ? 0 : 1 / m);
       this.film?.rebind(this.topology);
       let count = 0;
       for (const [i, edge] of this.mesh.edges.entries()) {
@@ -1276,7 +1740,8 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
       let shellBound = 0;
       for (const row of boundedRow) shellBound = Math.max(shellBound, row);
       const limit = shellBound + contactBound + (this.film?.stiffnessBound ?? 0);
-      this.maxStep = limit > 0 ? Math.min(TICK, STEP_SAFETY / Math.sqrt(limit)) : TICK;
+      const safety = this.options.jitter === void 0 ? DISPERSIVE_STEP : STEP_SAFETY;
+      this.maxStep = limit > 0 ? Math.min(TICK, safety / Math.sqrt(limit)) : TICK;
       if (this.film) this.maxStep = Math.min(this.maxStep, 0.5 / this.film.dampingBound);
     }
     evaluate(time, allowBreak) {
@@ -1308,26 +1773,44 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
       this.peakStress = Math.max(this.peakStress, stress);
       this.elasticEnergy = elastic;
       this.film?.evaluate(u, this.vz, force);
+      this.rail.update(u);
+      this.rail.addGravity(force, this.topology.nodeMass);
+      this.evaluateLoad(time);
+      this.updateReaction();
+    }
+    distributeLoad(load) {
+      for (let i = 0; i < this.contactNodes.length; i++) {
+        const node = this.contactNodes[i];
+        this.zForce[node] -= load * this.contactWeights[i] * this.rail.normal(node);
+      }
+    }
+    evaluateLoad(time) {
       this.sphereForce = 0;
       this.loadForce = 0;
       this.contactEnergy = 0;
       if (this.started && this.contactNodes.length) {
         if (this.config.load === "impact") {
-          let position = 0;
-          for (let i = 0; i < this.contactNodes.length; i++) position += this.contactWeights[i] * u[this.contactNodes[i]];
+          const position = this.contactDeflection();
           const overlap = this.frontSurface + this.config.radius + position - this.sphereZ;
-          if (overlap > 0) {
+          if (overlap <= 0) this.waitingForFrontClearance = false;
+          if (overlap > 0 && !this.waitingForFrontClearance) {
             this.sphereForce = this.loadForce = CONTACT_STIFFNESS * overlap;
             this.contactEnergy = 0.5 * this.loadForce * overlap;
           }
         } else {
           this.loadForce = this.config.loadN * Math.min(1, time / RAMP_TIME);
         }
-        for (let i = 0; i < this.contactNodes.length; i++) force[this.contactNodes[i]] -= this.loadForce * this.contactWeights[i];
+        this.distributeLoad(this.loadForce);
       }
       this.peakForce = Math.max(this.peakForce, this.loadForce);
       this.framePeakForce = Math.max(this.framePeakForce, this.loadForce);
-      this.reaction = 0;
+    }
+    updateReaction() {
+      const force = this.zForce;
+      this.reaction = this.rail.reaction(force, this.vz, this.topology.nodeMass);
+      if (this.loadForce) for (let i = 0; i < this.contactNodes.length; i++) {
+        this.reaction += this.loadForce * this.contactWeights[i] * (1 - this.rail.normal(this.contactNodes[i]));
+      }
       const pinned = this.topology.pinned;
       for (let i = 0; i < force.length; i++) if (pinned[i]) this.reaction -= force[i];
       if (this.film) {
@@ -1353,19 +1836,27 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
         z[node] = this.z[old.cornerNode[corner]];
         vz[node] = this.vz[old.cornerNode[corner]];
       }
+      const previousRail = this.rail;
       this.topology = next;
       this.z = z;
       this.vz = vz;
       this.zForce = new Float64Array(z.length);
-      for (const component of next.components) {
-        if (this.film || component.supported || this.bodyByFace[component.faces[0]]) continue;
-        this.detach(component.faces, time);
+      if (this.film?.tears) {
+        const offset = this.mesh.ply.faces;
+        for (const stack of this.film.tears.freePackages(this.broken)) {
+          this.detach([...stack, ...stack.map((f) => f + offset)], time, old, stack);
+        }
+      } else if (!this.film) {
+        for (const component of next.components) {
+          if (!component.supported && !this.bodyByFace[component.faces[0]]) this.detach(component.faces, time, old);
+        }
       }
+      this.rail = RailMotion.bind(this.mesh, next, z, vz, previousRail, old);
       this.events.push({ time, brokenEdges: this.brokenCount, detached: this.rigidBodies.length });
       this.rebuildCaches();
       this.evaluate(time, false);
     }
-    detach(faces, time) {
+    detach(faces, time, old, filmFaces = []) {
       const byNode = /* @__PURE__ */ new Map();
       const samples = [];
       const { cornerNode, nodeMass } = this.topology;
@@ -1375,10 +1866,31 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
           if (byNode.has(node)) continue;
           const { x, y } = this.mesh.points[this.mesh.cornerVertex[corner]];
           byNode.set(node, samples.length);
-          samples.push({ position: [x, y + PANE_CENTER_Y, this.z[node]], velocity: [0, 0, this.vz[node]], mass: nodeMass[node] });
+          const former = old.cornerNode[corner];
+          const ply = this.mesh.ply, offset = ply ? face < ply.faces ? ply.frontZ : ply.rearZ : 0;
+          samples.push({
+            position: this.rail.position(former, [x, y + PANE_CENTER_Y, this.z[node] + offset]),
+            velocity: this.rail.velocity(former, this.vz[node]),
+            mass: nodeMass[node]
+          });
         }
       }
+      const filmNodes = /* @__PURE__ */ new Map(), film = this.film;
+      for (const face of filmFaces) for (let k = 0; k < 3; k++) {
+        const c = 3 * face + k, node = film.nodeAt(c);
+        if (filmNodes.has(node)) continue;
+        filmNodes.set(node, samples.length);
+        samples.push({ mass: film.mass[node], position: film.cornerPosition(c), velocity: [0, 0, film.vz[node]] });
+      }
       const body = makeRigidBody(samples, this.config.thickness, time);
+      for (const face of filmFaces) {
+        const tears = film.tears;
+        tears.bodies[face] = body;
+        for (let k = 0; k < 3; k++) {
+          const c = 3 * face + k;
+          tears.local[c] = body.localPoints[filmNodes.get(film.nodeAt(c))];
+        }
+      }
       for (const face of faces) {
         this.bodyByFace[face] = body;
         for (let k = 0; k < 3; k++) {
@@ -1419,7 +1931,8 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
           }
           elapsed += dt;
           this.minimumStep = Math.min(this.minimumStep, dt);
-          this.evaluate(this.time + elapsed, this.fracture);
+          const substepTime = TICK - elapsed <= 1e-13 ? end : this.time + elapsed;
+          this.evaluate(substepTime, this.fracture);
           for (let i = 0; i < z.length; i++) {
             if (inverse[i]) vz[i] = damping * (vz[i] + half * this.zForce[i] * inverse[i]);
           }
@@ -1429,7 +1942,8 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
           }
           if (this.started && this.config.load === "impact") this.sphereVz += half * this.sphereForce / this.config.mass;
           this.supportImpulse += half * (reactionBefore + this.reaction);
-          if (this.candidateCount) this.applyCracks(this.time + elapsed);
+          const filmSplit = this.fracture && this.film?.tears && this.film.split();
+          if (this.candidateCount || filmSplit) this.applyCracks(substepTime);
         }
         for (const body of this.rigidBodies) {
           const duration = end - Math.max(this.time, body.bornAt);
@@ -1448,16 +1962,17 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
       const { x, y } = this.mesh.points[this.mesh.cornerVertex[corner]];
       const ply = this.mesh.ply;
       const offset = ply ? corner < 3 * ply.faces ? ply.frontZ : ply.rearZ : 0;
-      return [x, y + PANE_CENTER_Y, this.z[this.topology.cornerNode[corner]] + offset];
+      const node = this.topology.cornerNode[corner];
+      return this.rail.position(node, [x, y + PANE_CENTER_Y, this.z[node] + offset]);
     }
     normalMomentum() {
       let total = this.config.mass * this.sphereVz;
       if (this.film) {
-        for (const [i, m] of this.film.mass.entries()) total += m * this.film.vz[i];
+        for (const [i, m] of this.film.mass.entries()) if (!this.film.movingInBody(i)) total += m * this.film.vz[i];
       }
       for (const body of this.rigidBodies) total += body.mass * body.velocity[2];
       for (const [i, mass] of this.topology.nodeMass.entries()) {
-        if (this.inverseMass[i]) total += mass * this.vz[i];
+        if (this.inverseMass[i]) total += mass * this.vz[i] * this.rail.normal(i);
       }
       return total;
     }
@@ -1472,7 +1987,7 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
         if (this.bodyByFace[this.topology.nodeFace[i]]) continue;
         mass += m;
         kinetic += 0.5 * m * this.vz[i] ** 2;
-        deflection = Math.max(deflection, Math.abs(this.z[i]));
+        deflection = Math.max(deflection, Math.abs(this.rail.z(i, this.z[i])));
         if (this.mesh.ply && this.topology.nodeFace[i] >= this.mesh.ply.faces) rearDeflection = Math.max(rearDeflection, Math.abs(this.z[i]));
       }
       for (const [i, m] of this.mesh.cornerMass.entries()) {
@@ -1485,11 +2000,15 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
         tick: this.ticks,
         faces: this.mesh.faces.length,
         nodes: this.z.length + (film?.z.length ?? 0),
+        sphereZ: this.sphereZ,
+        sphereVz: this.sphereVz,
+        aimX: this.config.aimX,
+        aimY: this.config.aimY,
         broken: this.brokenCount,
         crackLength: this.crackLength,
         components: this.topology.components.length,
         detached: this.rigidBodies.length,
-        mass: mass + (film?.totalMass ?? 0),
+        mass: mass + (film?.flexibleMass ?? 0),
         peakStress: this.peakStress,
         currentStress: this.currentStress,
         deflection,
@@ -1500,7 +2019,7 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
         elasticEnergy: this.elasticEnergy,
         impactorEnergy: 0.5 * this.config.mass * this.sphereVz ** 2,
         glassKinetic: kinetic,
-        gravityEnergy: gravity + (film?.gravityEnergy ?? 0),
+        gravityEnergy: gravity + this.rail.potential(this.topology.nodeMass) + (film?.gravityEnergy ?? 0),
         fractureWork: this.fractureWork,
         removedElasticEnergy: this.removedEnergy,
         contactEnergy: this.contactEnergy,
@@ -1508,8 +2027,9 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
         frontBroken: this.brokenCount - this.rearBroken,
         rearBroken: this.rearBroken,
         retained: film?.retained ?? 0,
+        filmTears: film?.tears?.count ?? 0,
         filmMass: film?.totalMass ?? 0,
-        filmKinetic: film?.mass.reduce((sum, m, i) => sum + 0.5 * m * film.vz[i] ** 2, 0) ?? 0,
+        filmKinetic: film?.mass.reduce((sum, m, i) => film.movingInBody(i) ? sum : sum + 0.5 * m * film.vz[i] ** 2, 0) ?? 0,
         rearDeflection,
         filmDeflection: film?.z.reduce((max, z) => Math.max(max, Math.abs(z)), 0) ?? 0,
         interlayerEnergy: film?.energy ?? 0,
@@ -1527,10 +2047,13 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
         for (let k = 0; k < 8; k++) hash = Math.imul(hash ^ bits.getUint8(k), 16777619);
       };
       for (const value of [this.ticks, this.sphereZ, this.sphereVz, ...this.z, ...this.vz, ...this.broken]) write(value);
+      if (this.sphereRearmed) write(-1);
+      if (this.waitingForFrontClearance) write(-2);
       if (this.film) {
         for (const value of this.film.z) write(value);
         for (const value of this.film.vz) write(value);
         write(this.film.dissipated);
+        if (this.film.tears) for (const value of this.film.tears.broken) write(value);
       }
       if (this.tempering) {
         for (const value of this.tempering.arrival) write(value);
@@ -1586,7 +2109,7 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
           for (const p of [a, d, c, a, c, b]) surfaces.push(...p, ...wallNormal, stress, hue, 1);
         }
         if (broken || edge.faces[0] === id) {
-          const style = broken ? 2 : border ? 1 : 0;
+          const style = sim.bodyByFace[id] && (broken || border) ? 3 : broken ? 2 : border ? 1 : 0;
           lines.push(...front[k], style, ...front[next], style, ...back[k], style, ...back[next], style);
         }
       }
@@ -1595,21 +2118,20 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
     if (sim.film && mesh.ply) {
       const filmStart = surfaces.length, filmLine = lines.length, half = config.filmThickness / 2;
       const film = sim.film;
-      const points = mesh.points.map(({ x, y }, i) => [x, y + PANE_CENTER_Y, film.z[i]]);
-      const topPoints = points.map(([x, y, z]) => [x, y, z + half]);
-      const bottomPoints = points.map(([x, y, z]) => [x, y, z - half]);
       for (let f = 0; f < mesh.ply.faces; f++) {
-        const face = mesh.faces[f], p = face.vertices.map((i) => points[i]);
+        const face = mesh.faces[f], p = [0, 1, 2].map((k) => film.cornerPosition(3 * f + k));
         const n = normalize(cross(sub(p[1], p[0]), sub(p[2], p[0])));
-        const top = face.vertices.map((i) => topPoints[i]), bottom = face.vertices.map((i) => bottomPoints[i]);
+        const top = p.map((point) => add(point, scale(n, half))), bottom = p.map((point) => add(point, scale(n, -half)));
         for (const i of [0, 1, 2]) surfaces.push(...top[i], ...n, 0, 0.48, 2);
         for (const i of [0, 2, 1]) surfaces.push(...bottom[i], ...scale(n, -1), 0, 0.48, 2);
         for (const [i, e] of face.edges.entries()) {
           const edge = mesh.edges[e], next = (i + 1) % 3;
-          if (edge.faces[0] !== f) continue;
+          const torn = film.tears?.broken[e];
+          if (!torn && edge.faces[0] !== f) continue;
           const border = edge.faces[1] < 0;
-          lines.push(...top[i], Number(border), ...top[next], Number(border));
-          if (border) {
+          const style = torn ? 2 : Number(border);
+          lines.push(...top[i], style, ...top[next], style);
+          if (border || torn) {
             const side = normalize(cross(sub(bottom[i], top[i]), sub(top[next], top[i])));
             for (const v of [top[i], bottom[i], bottom[next], top[i], bottom[next], top[next]]) surfaces.push(...v, ...side, 0, 0.48, 2);
           }
@@ -1627,18 +2149,27 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
   // src/scene-worker.ts
   var port = self;
   var simulation;
+  var endTick = EXPERIMENT_TICKS;
   port.onmessage = ({ data }) => {
     try {
       const history = [];
       let cpuPerFrame;
       if (data.kind === "init") {
         simulation = new Simulation(data.config);
+        endTick = EXPERIMENT_TICKS;
         history.push(simulation.snapshot());
+      } else if (!simulation) {
+        throw new Error("Образец ещё не создан.");
+      } else if (data.kind === "reset") {
+        if (data.part === "sphere") simulation.resetSphere();
+        else simulation = simulation.withRestoredGlass();
+        endTick = simulation.ticks + EXPERIMENT_TICKS;
+        history.push({ ...simulation.snapshot(), reset: data.part });
       } else {
-        if (!simulation) throw new Error("Образец ещё не создан.");
-        if (!Number.isInteger(data.count) || data.count < 1 || data.count > EXPERIMENT_TICKS - simulation.ticks) {
+        if (!Number.isInteger(data.count) || data.count < 1 || data.count > endTick - simulation.ticks) {
           throw new Error("Недопустимое количество физических кадров.");
         }
+        if (data.aim) simulation.aimSphere(...data.aim);
         simulation.start();
         let cpu = 0;
         for (let i = 0; i < data.count; i++) {
@@ -1653,8 +2184,11 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
       port.postMessage({
         kind: "frame",
         history,
+        endTick,
         geometry,
         sphereZ: simulation.sphereZ,
+        sphereReady: simulation.config.load === "impact" && !simulation.started,
+        contactSurface: simulation.contactSurfaceZ(),
         firstBreak: simulation.events[0]?.time,
         cpuPerFrame
       }, [geometry.surfaces.buffer, geometry.lines.buffer]);
@@ -1684,6 +2218,7 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
   };
   var DEFAULT = Object.freeze({
     material: "annealed",
+    filmFailure: "continuous",
     surfaceCompression: 75e6,
     filmThickness: 76e-5,
     rearThickness: 3e-3,
@@ -1712,7 +2247,9 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
     side: { ...DEFAULT, support: "sides", aimX: -0.275, aimY: 0.12 },
     elastic: { ...DEFAULT, load: "ramp", loadN: 65, aimX: 0, aimY: 0 },
     tempered: { ...DEFAULT, material: "tempered", thickness: 4e-3, mass: 0.65 },
-    laminated: { ...DEFAULT, material: "laminated", thickness: 3e-3 }
+    temperedSide: { ...DEFAULT, material: "tempered", support: "sides", speed: 12, mass: 1.2, radius: 0.021, aimX: 0.099896, aimY: 0.095371 },
+    laminated: { ...DEFAULT, material: "laminated", thickness: 3e-3 },
+    tearable: { ...DEFAULT, material: "laminated", filmFailure: "tearable", load: "ramp", loadN: 2500, aimX: 0, aimY: 0 }
   };
   var ranges = {
     surfaceCompression: [3e7, 15e7],
@@ -1739,6 +2276,7 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
     if (typeof raw !== "object" || raw === null) throw new Error("Ожидался объект конфигурации.");
     const data = {
       material: DEFAULT.material,
+      filmFailure: DEFAULT.filmFailure,
       surfaceCompression: DEFAULT.surfaceCompression,
       filmThickness: DEFAULT.filmThickness,
       rearThickness: DEFAULT.rearThickness,
@@ -1757,6 +2295,7 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
     if (data.support !== "all" && data.support !== "sides") throw new Error("Неизвестная опора.");
     if (data.load !== "impact" && data.load !== "ramp") throw new Error("Неизвестное нагружение.");
     if (typeof data.material !== "string" || !Object.hasOwn(MATERIALS, data.material)) throw new Error("Неизвестный материал.");
+    if (data.filmFailure !== "continuous" && data.filmFailure !== "tearable") throw new Error("Неизвестный режим разрыва PVB.");
     if (typeof data.plyTreatment !== "string" || !["none", "front", "rear", "both"].includes(data.plyTreatment)) throw new Error("Неизвестная обработка листов.");
     const config = Object.fromEntries(Object.keys(DEFAULT).map((key) => [key, data[key]]));
     if (Math.abs(config.aimX) > config.width / 2 || Math.abs(config.aimY) > config.height / 2) {
@@ -1767,8 +2306,98 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
   function frontSurfaceZ(config) {
     return config.material === "laminated" ? config.thickness + config.filmThickness / 2 : config.thickness / 2;
   }
+  function sphereLaunchZ(config) {
+    return frontSurfaceZ(config) + config.radius + APPROACH;
+  }
   function plateRigidity(config) {
     return config.young * config.thickness ** 3 / (12 * (1 - config.poisson ** 2));
+  }
+
+  // src/triangulate.ts
+  function specimenTriangles(width, height, columns, random) {
+    const h = width / columns, rows = Math.max(3, Math.round(height / h));
+    const dx = width / columns, dy = height / rows;
+    const points = [];
+    const bins = /* @__PURE__ */ new Map();
+    const stride = columns + 5;
+    const bin = (x, y) => Math.floor(x / h) + stride * Math.floor(y / h);
+    const insert = (x, y) => {
+      const point = { x: x - width / 2, y: y - height / 2 };
+      points.push(point);
+      const key = bin(x, y), bucket = bins.get(key);
+      if (bucket) bucket.push(point);
+      else bins.set(key, [point]);
+    };
+    for (let i = 0; i <= columns; i++) {
+      const x = i === columns ? width : i * dx;
+      insert(x, 0);
+      insert(x, height);
+    }
+    for (let j = 1; j < rows; j++) {
+      insert(0, j * dy);
+      insert(width, j * dy);
+    }
+    const count = Math.round(width * height / (Math.sqrt(3) * h * h / 2) + points.length / 2 + 1);
+    const margin = Math.min(dx, dy) / 2;
+    while (points.length < count) {
+      let best = -1, bestX = 0, bestY = 0;
+      for (let attempt = 0; attempt < 16; attempt++) {
+        const x = margin + random() * (width - 2 * margin), y = margin + random() * (height - 2 * margin);
+        const key = bin(x, y);
+        let dist = 4 * h * h;
+        for (let by = -2; by <= 2; by++) for (let bx = -2; bx <= 2; bx++) {
+          const neighbours = bins.get(key + bx + by * stride);
+          if (neighbours) for (const p of neighbours) dist = Math.min(dist, (x - width / 2 - p.x) ** 2 + (y - height / 2 - p.y) ** 2);
+        }
+        if (dist > best) {
+          best = dist;
+          bestX = x;
+          bestY = y;
+        }
+      }
+      insert(bestX, bestY);
+    }
+    return { points, faces: delaunay(points, Math.max(width, height)) };
+  }
+  function delaunay(points, extent) {
+    const n = points.length, r = 32 * extent;
+    const sites = [...points, { x: -r, y: -r }, { x: r, y: -r }, { x: 0, y: r }];
+    function circle(a, b, c) {
+      const p = sites[a], q = sites[b], s = sites[c];
+      const u = q.x - p.x, v = q.y - p.y, w = s.x - p.x, t = s.y - p.y;
+      const det = 2 * (u * t - v * w);
+      if (Math.abs(det) < 1e-14 * extent * extent) return;
+      const l = u * u + v * v, k = w * w + t * t;
+      const cx = (t * l - v * k) / det, cy = (u * k - w * l) / det;
+      return { face: [a, b, c], x: p.x + cx, y: p.y + cy, r2: cx * cx + cy * cy };
+    }
+    let open = [circle(n, n + 1, n + 2)];
+    const done = [];
+    for (const i of points.map((_, i2) => i2).sort((a, b) => points[a].x - points[b].x || points[a].y - points[b].y)) {
+      const p = points[i], rim = /* @__PURE__ */ new Map(), keep = [];
+      for (const tri of open) {
+        const x = p.x - tri.x, y = p.y - tri.y;
+        if (x > 0 && x * x > tri.r2 + 1e-13) {
+          done.push(tri.face);
+          continue;
+        }
+        if (x * x + y * y > tri.r2 + 1e-13) {
+          keep.push(tri);
+          continue;
+        }
+        for (let j = 0; j < 3; j++) {
+          const a = tri.face[j], b = tri.face[(j + 1) % 3], key = Math.min(a, b) * sites.length + Math.max(a, b);
+          if (!rim.delete(key)) rim.set(key, [a, b]);
+        }
+      }
+      for (const [a, b] of rim.values()) {
+        const tri = circle(a, b, i);
+        if (tri) keep.push(tri);
+      }
+      open = keep;
+    }
+    done.push(...open.map((tri) => tri.face));
+    return done.filter((face) => face.every((vertex) => vertex < n));
   }
 
   // src/mesh.ts
@@ -1781,14 +2410,14 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
       return ((value ^ value >>> 15) >>> 0) / 4294967296;
     };
   }
-  function makeMesh(config, jitter = 0.11) {
+  function makeMesh(config, jitter) {
     const { width, height, columns, thickness, density, toughness, flaw, young, support } = config;
     const dx = width / columns;
     const rows = Math.max(4, Math.round(height / (dx * Math.sqrt(3) / 2)));
     const points = [];
     const index = [];
     const random = randomSequence(config.seed);
-    for (let r = 0; r <= rows; r++) {
+    if (jitter !== void 0) for (let r = 0; r <= rows; r++) {
       const staggered = r % 2 === 1;
       const count = columns + (staggered ? 2 : 1);
       const row = [];
@@ -1811,7 +2440,11 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
       if (Math.abs(cross2) < dx * dx * 0.04) throw new Error("Вырожденный элемент сетки.");
       faces.push({ vertices: cross2 > 0 ? [a, b, c] : [a, c, b], edges: [-1, -1, -1], area: Math.abs(cross2) / 2 });
     }
-    for (let r = 0; r < rows; r++) {
+    if (jitter === void 0) {
+      const sample = specimenTriangles(width, height, columns, random);
+      points.push(...sample.points);
+      for (const [a, b, c] of sample.faces) triangle(a, b, c);
+    } else for (let r = 0; r < rows; r++) {
       const flat = index[r + r % 2];
       const staggered = index[r + 1 - r % 2];
       for (let c = 0; c < columns; c++) triangle(flat[c], flat[c + 1], staggered[c + 1]);
@@ -2117,6 +2750,80 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
     }
   }
 
+  // src/film-tear.ts
+  var PVB_BREAK_STRAIN = 2.7;
+  var LIMIT_SLOPE = Math.sqrt((1 + PVB_BREAK_STRAIN) ** 2 - 1);
+  var FilmTears = class {
+    mesh;
+    broken;
+    bodies;
+    local;
+    topology;
+    count = 0;
+    gradient;
+    minRange;
+    constructor(layers, areaDensity) {
+      const ply = layers.ply, faces = layers.faces.slice(0, ply.faces);
+      this.mesh = {
+        ...layers,
+        ply: void 0,
+        faces,
+        edges: layers.edges.slice(0, ply.edges),
+        cornerVertex: layers.cornerVertex.slice(0, 3 * ply.faces),
+        totalMass: areaDensity * layers.area,
+        cornerMass: Float64Array.from({ length: 3 * ply.faces }, (_, c) => areaDensity * faces[Math.floor(c / 3)].area / 3)
+      };
+      this.broken = new Uint8Array(ply.edges);
+      this.bodies = new Array(ply.faces);
+      this.local = new Array(3 * ply.faces);
+      this.topology = partition(this.mesh, this.broken);
+      this.gradient = new Float64Array(6 * ply.faces);
+      let largest = 0;
+      for (const [f, face] of faces.entries()) for (let k = 0; k < 3; k++) {
+        const [a, b, c] = [k, (k + 1) % 3, (k + 2) % 3].map((j) => layers.points[face.vertices[j]]);
+        const edge = layers.edges[face.edges[k]], invH = edge.length / (2 * face.area);
+        const s = ((b.x - a.x) * (c.x - a.x) + (b.y - a.y) * (c.y - a.y)) / edge.length ** 2;
+        const i = 2 * (3 * f + k);
+        this.gradient[i] = invH;
+        this.gradient[i + 1] = s;
+        largest = Math.max(largest, invH * (1 + Math.abs(s) + Math.abs(1 - s)) / 2);
+      }
+      this.minRange = LIMIT_SLOPE / largest;
+    }
+    split(z) {
+      let lo = Infinity, hi = -Infinity;
+      for (const value of z) {
+        lo = Math.min(lo, value);
+        hi = Math.max(hi, value);
+      }
+      if (hi - lo < this.minRange) return false;
+      const nodes = this.topology.cornerNode, before = this.count;
+      for (let f = 0; f < this.mesh.faces.length; f++) {
+        if (this.bodies[f]) continue;
+        const edges = this.mesh.faces[f].edges, first = 3 * f;
+        for (let k = 0; k < 3; k++) {
+          const e = edges[k];
+          if (this.broken[e] || this.mesh.edges[e].faces[1] < 0) continue;
+          const c = first + k, a = z[nodes[c]], b = z[nodes[first + (k + 1) % 3]], opposite = z[nodes[first + (k + 2) % 3]];
+          const slope = (opposite - a - this.gradient[2 * c + 1] * (b - a)) * this.gradient[2 * c];
+          if (Math.abs(slope) >= LIMIT_SLOPE) {
+            this.broken[e] = 1;
+            this.count++;
+          }
+        }
+      }
+      if (before === this.count) return false;
+      this.topology = partition(this.mesh, this.broken);
+      return true;
+    }
+    freePackages(glassBroken) {
+      if (!this.count) return [];
+      const n = this.broken.length;
+      const cut = this.broken.map((value, i) => value && glassBroken[i] && glassBroken[i + n]);
+      return partition(this.mesh, cut).components.filter((c) => !c.supported && !this.bodies[c.faces[0]]).map((c) => c.faces);
+    }
+  };
+
   // src/interlayer.ts
   var PVB_DENSITY = 1070;
   var BOND_MODULUS = 1e6;
@@ -2129,9 +2836,11 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
     force;
     pinned;
     totalMass;
+    flexibleMass;
     gravityEnergy;
     stiffnessBound;
     dampingBound;
+    tears;
     inverse;
     endA;
     endB;
@@ -2140,6 +2849,7 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
     stiffnessPerArea;
     viscosityPerArea;
     vertex = new Int32Array();
+    glassNode;
     bondK = new Float64Array();
     bondC = new Float64Array();
     retained = 0;
@@ -2165,6 +2875,7 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
         for (const v of face.vertices) this.mass[v] += areaDensity * face.area / 3;
       }
       this.totalMass = this.mass.reduce((a, b) => a + b, 0);
+      this.flexibleMass = this.totalMass;
       this.gravityEnergy = this.mass.reduce((sum, m, v) => sum + m * STANDARD_GRAVITY * (PANE_CENTER_Y + mesh.points[v].y - DECK_Y), 0);
       this.endA = new Int32Array(ply.edges);
       this.endB = new Int32Array(ply.edges);
@@ -2190,8 +2901,87 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
       const massFactor = Math.max(4 / areaDensity, 2 / (config.density * Math.min(config.thickness, config.rearThickness)));
       this.stiffnessBound = this.stiffnessPerArea * massFactor + axialRows.reduce((max, k, i) => Math.max(max, k * this.inverse[i]), 0);
       this.dampingBound = this.viscosityPerArea * massFactor;
+      if (config.filmFailure === "tearable") {
+        this.tears = new FilmTears(mesh, areaDensity);
+        this.applyTopology(mesh.cornerVertex);
+      }
+    }
+    nodeAt(corner) {
+      return this.tears?.topology.cornerNode[corner] ?? this.mesh.cornerVertex[corner];
+    }
+    movingInBody(i) {
+      return !!this.tears && !!this.tears.bodies[this.tears.topology.nodeFace[i]];
+    }
+    cornerPosition(corner) {
+      const body = this.tears?.bodies[Math.floor(corner / 3)];
+      if (body) return add(body.position, rotate(body.orientation, this.tears.local[corner]));
+      const p = this.mesh.points[this.mesh.cornerVertex[corner]];
+      return [p.x, p.y + PANE_CENTER_Y, this.z[this.nodeAt(corner)]];
+    }
+    split() {
+      if (!this.tears) return false;
+      const old = this.tears.topology.cornerNode;
+      if (!this.tears.split(this.z)) return false;
+      this.applyTopology(old);
+      return true;
+    }
+    applyTopology(old) {
+      const tears = this.tears, top = tears.topology, faces = tears.mesh.faces;
+      this.mass = top.nodeMass;
+      this.pinned = top.pinned;
+      const z = new Float64Array(this.mass.length), vz = new Float64Array(z.length);
+      for (const [c, n] of top.cornerNode.entries()) {
+        z[n] = this.z[old[c]];
+        vz[n] = this.vz[old[c]];
+      }
+      this.z = z;
+      this.vz = vz;
+      this.force = new Float64Array(z.length);
+      this.inverse = this.mass.map((m, i) => this.pinned[i] ? 0 : 1 / m);
+      const size = 3 * faces.length, rows = new Float64Array(z.length);
+      this.endA = new Int32Array(size);
+      this.endB = new Int32Array(size);
+      this.axial = new Float64Array(size);
+      this.length = new Float64Array(size);
+      for (const [f, face] of faces.entries()) for (let k = 0; k < 3; k++) {
+        const c = 3 * f + k, a = top.cornerNode[c], b = top.cornerNode[3 * f + (k + 1) % 3];
+        this.endA[c] = a;
+        this.endB[c] = b;
+        const rest = this.length[c] = tears.mesh.edges[face.edges[k]].length;
+        const stiffness = this.axial[c] = MEMBRANE_MODULUS * this.config.filmThickness * face.area / (3 * rest * rest);
+        rows[a] += 2 * stiffness;
+        rows[b] += 2 * stiffness;
+      }
+      const massFactor = this.dampingBound / this.viscosityPerArea;
+      this.stiffnessBound = this.stiffnessPerArea * massFactor + rows.reduce((max, k, i) => Math.max(max, k * this.inverse[i]), 0);
     }
     rebind(topology) {
+      if (this.tears) {
+        const tears = this.tears, n = 3 * tears.mesh.faces.length;
+        const pairs = /* @__PURE__ */ new Map();
+        this.flexibleMass = 0;
+        this.gravityEnergy = 0;
+        for (let i = 0; i < this.mass.length; i++) {
+          if (this.movingInBody(i)) this.inverse[i] = 0;
+          else this.flexibleMass += this.mass[i];
+        }
+        for (const [c, g] of topology.cornerNode.entries()) {
+          const fc = c % n, f = Math.floor(fc / 3);
+          if (tears.bodies[f]) continue;
+          const p = this.nodeAt(fc), key = g * this.mass.length + p, area = tears.mesh.faces[f].area / 3;
+          const pair = pairs.get(key);
+          if (pair) pair.area += area;
+          else pairs.set(key, { g, p, area });
+          if (c < n) this.gravityEnergy += tears.mesh.cornerMass[fc] * STANDARD_GRAVITY * (PANE_CENTER_Y + tears.mesh.points[tears.mesh.cornerVertex[fc]].y - DECK_Y);
+        }
+        const bonds = Array.from(pairs.values());
+        this.glassNode = Int32Array.from(bonds, (b) => b.g);
+        this.vertex = Int32Array.from(bonds, (b) => b.p);
+        this.bondK = Float64Array.from(bonds, (b) => this.stiffnessPerArea * b.area);
+        this.bondC = Float64Array.from(bonds, (b) => this.viscosityPerArea * b.area);
+        this.retained = topology.components.filter((c) => !c.supported && !tears.bodies[c.faces[0] % tears.mesh.faces.length]).length;
+        return;
+      }
       this.vertex = new Int32Array(topology.nodeMass.length);
       this.bondK = new Float64Array(this.vertex.length);
       this.bondC = new Float64Array(this.vertex.length);
@@ -2210,16 +3000,18 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
     evaluate(z, vz, force) {
       this.force.fill(0);
       let energy = 0, power = 0, opening = 0;
-      for (let i = 0; i < z.length; i++) {
-        const j = this.vertex[i], d = z[i] - this.z[j], v = vz[i] - this.vz[j];
+      for (let i = 0; i < this.vertex.length; i++) {
+        const g = this.glassNode ? this.glassNode[i] : i;
+        const j = this.vertex[i], d = z[g] - this.z[j], v = vz[g] - this.vz[j];
         const f = this.bondK[i] * d + this.bondC[i] * v;
-        force[i] -= f;
+        force[g] -= f;
         this.force[j] += f;
         energy += 0.5 * this.bondK[i] * d * d;
         power += this.bondC[i] * v * v;
         opening = Math.max(opening, Math.abs(d));
       }
       for (let e = 0; e < this.length.length; e++) {
+        if (this.tears?.bodies[Math.floor(e / 3)]) continue;
         const a = this.endA[e], b = this.endB[e], dz = this.z[b] - this.z[a], rest = this.length[e];
         const stretched = Math.sqrt(rest * rest + dz * dz);
         const extension = dz * dz / (stretched + rest);
@@ -2234,14 +3026,14 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
     }
     drift(dt, damping) {
       for (let i = 0; i < this.z.length; i++) {
-        if (this.pinned[i]) continue;
+        if (!this.inverse[i]) continue;
         this.vz[i] = damping * this.vz[i] + dt * 0.5 * this.force[i] * this.inverse[i];
         this.z[i] += dt * this.vz[i];
       }
     }
     finishKick(half, damping) {
       for (let i = 0; i < this.vz.length; i++) {
-        if (!this.pinned[i]) this.vz[i] = damping * (this.vz[i] + half * this.force[i] * this.inverse[i]);
+        if (this.inverse[i]) this.vz[i] = damping * (this.vz[i] + half * this.force[i] * this.inverse[i]);
       }
     }
   };
@@ -2258,8 +3050,10 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
     reserve;
     treated;
     locked;
-    midX;
-    midY;
+    incident;
+    degree;
+    entry;
+    opened;
     compression;
     mesh;
     released = 0;
@@ -2274,16 +3068,19 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
       this.arrival = new Float64Array(mesh.edges.length).fill(Infinity);
       this.reserve = new Float64Array(mesh.edges.length);
       this.treated = new Uint8Array(mesh.edges.length);
-      this.midX = new Float64Array(mesh.edges.length);
-      this.midY = new Float64Array(mesh.edges.length);
+      this.incident = Array.from({ length: mesh.points.length * (mesh.ply ? 2 : 1) }, () => []);
+      this.degree = new Uint8Array(this.incident.length);
+      this.entry = new Int32Array(mesh.edges.length).fill(-1);
+      this.opened = new Uint8Array(mesh.edges.length);
       for (const [i, edge] of mesh.edges.entries()) {
         const backEdge = !!mesh.ply && i >= mesh.ply.edges;
         this.treated[i] = Number(backEdge ? rear : front);
         if (!this.treated[i]) continue;
         const energyPerArea = energyPerVolume * (backEdge ? config.rearThickness : config.thickness);
-        const [a, b] = edge.left.map((c) => mesh.points[mesh.cornerVertex[c]]);
-        this.midX[i] = (a.x + b.x) / 2;
-        this.midY[i] = (a.y + b.y) / 2;
+        if (edge.faces[1] >= 0) {
+          const offset = backEdge ? mesh.points.length : 0;
+          for (const c of edge.left.slice(0, 2)) this.incident[mesh.cornerVertex[c] + offset].push(i);
+        }
         for (const face of edge.faces) {
           if (face >= 0) this.reserve[i] += RELEASE_FRACTION * energyPerArea * mesh.faces[face].area / 3;
         }
@@ -2293,18 +3090,44 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
       const edge = this.mesh.edges[i];
       if (!this.treated[i]) return bendingStress >= edge.criticalStress && elastic >= edge.fractureWork;
       if (elastic + this.reserve[i] < edge.fractureWork) return false;
-      return bendingStress - this.compression >= edge.criticalStress || time >= this.arrival[i];
+      return bendingStress - this.compression >= edge.criticalStress || Number.isFinite(this.arrival[i]) && time >= this.arrival[i];
     }
     open(i, time) {
-      if (!this.treated[i]) return;
-      this.released += this.reserve[i];
+      if (!this.treated[i] || this.opened[i]) return;
+      this.opened[i] = 1;
+      const reserve = this.reserve[i];
+      this.released += reserve;
       this.reserve[i] = 0;
-      for (const face of this.mesh.edges[i].faces) {
-        if (face < 0) continue;
-        for (const next of this.mesh.faces[face].edges) {
-          if (next === i) continue;
-          const distance = Math.hypot(this.midX[next] - this.midX[i], this.midY[next] - this.midY[i]);
-          this.arrival[next] = Math.min(this.arrival[next], time + distance / FRONT_SPEED);
+      const mesh = this.mesh, edge = mesh.edges[i], offset = mesh.ply && i >= mesh.ply.edges ? mesh.points.length : 0;
+      const [a, b] = edge.left.map((c) => mesh.cornerVertex[c]);
+      const entry = time >= this.arrival[i] ? this.entry[i] : -1;
+      for (const [tip, back] of [[a, b], [b, a]]) {
+        const previous = this.degree[tip + offset]++;
+        if (tip === entry || previous > 0) continue;
+        const p = mesh.points[tip], q = mesh.points[back];
+        const dx = (p.x - q.x) / edge.length, dy = (p.y - q.y) / edge.length;
+        const candidates = [];
+        for (const next of this.incident[tip + offset]) {
+          if (this.opened[next]) continue;
+          const e = mesh.edges[next], v = mesh.cornerVertex[e.left[0]];
+          const other = mesh.points[v === tip ? mesh.cornerVertex[e.left[1]] : v];
+          const x = (other.x - p.x) / e.length, y = (other.y - p.y) / e.length, forward = dx * x + dy * y;
+          if (forward <= 0) continue;
+          const cost = e.fractureWork / ((1 + forward) * 0.5) ** 2;
+          candidates.push({ next, cost, side: Math.sign(dx * y - dy * x) });
+        }
+        candidates.sort((u, v) => u.cost - v.cost || u.next - v.next);
+        let budget = (reserve - edge.fractureWork) / (entry < 0 ? 2 : 1);
+        const sides = /* @__PURE__ */ new Set();
+        for (const { next, cost, side } of candidates) {
+          if (cost > budget || sides.has(side) || sides.size === 2) continue;
+          budget -= cost;
+          sides.add(side);
+          const arrival = time + 0.5 * (edge.length + mesh.edges[next].length) / FRONT_SPEED;
+          if (arrival < this.arrival[next]) {
+            this.arrival[next] = arrival;
+            this.entry[next] = tip;
+          }
         }
       }
     }
@@ -2313,13 +3136,93 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
     }
   };
 
+  // src/rail.ts
+  var RailMotion = class _RailMotion {
+    pivots = /* @__PURE__ */ new Map();
+    static bind(mesh, top, u, v, previous, old) {
+      const motion = new _RailMotion();
+      if (mesh.ply) return motion;
+      const supports = /* @__PURE__ */ new Map();
+      for (const edge of mesh.edges) {
+        if (!edge.supported) continue;
+        const component = top.faceComponent[edge.faces[0]];
+        const a = mesh.points[mesh.cornerVertex[edge.left[0]]], b = mesh.points[mesh.cornerVertex[edge.left[1]]];
+        const axis = a.x === b.x ? 0 : 1, origin = axis === 0 ? a.x : a.y;
+        const other = supports.get(component);
+        if (other === void 0) supports.set(component, { axis, origin });
+        else if (other && (axis !== other.axis || origin !== other.origin)) supports.set(component, null);
+      }
+      for (const [corner, node] of top.cornerNode.entries()) {
+        const rail = supports.get(top.faceComponent[Math.floor(corner / 3)]);
+        if (!rail || top.pinned[node] || motion.pivots.has(node)) continue;
+        const p = mesh.points[mesh.cornerVertex[corner]], span = (rail.axis === 0 ? p.x : p.y) - rail.origin;
+        if (!span) continue;
+        const inherited = previous.pivots.get(old.cornerNode[corner]);
+        if (inherited) {
+          motion.pivots.set(node, { ...inherited });
+          continue;
+        }
+        const radius = Math.sign(span) * Math.hypot(span, u[node]);
+        const angle = Math.atan(u[node] / span), cos = Math.cos(angle);
+        motion.pivots.set(node, { ...rail, span, radius, sin: Math.sin(angle), cos });
+        u[node] = radius * angle;
+        v[node] *= cos;
+      }
+      return motion;
+    }
+    update(u) {
+      for (const [i, p] of this.pivots) {
+        const angle = u[i] / p.radius;
+        p.sin = Math.sin(angle);
+        p.cos = Math.cos(angle);
+      }
+    }
+    z(i, u) {
+      const p = this.pivots.get(i);
+      return p ? p.radius * p.sin : u;
+    }
+    normal(i) {
+      return this.pivots.get(i)?.cos ?? 1;
+    }
+    position(i, point) {
+      const p = this.pivots.get(i);
+      if (p) {
+        point[p.axis] += p.radius * p.cos - p.span;
+        point[2] = p.radius * p.sin;
+      }
+      return point;
+    }
+    velocity(i, v) {
+      const result = [0, 0, v], p = this.pivots.get(i);
+      if (p) {
+        result[p.axis] = -p.sin * v;
+        result[2] = p.cos * v;
+      }
+      return result;
+    }
+    addGravity(force, mass) {
+      for (const [i, p] of this.pivots) if (p.axis === 1) force[i] += mass[i] * STANDARD_GRAVITY * p.sin;
+    }
+    potential(mass) {
+      let energy = 0;
+      for (const [i, p] of this.pivots) if (p.axis === 1) energy += mass[i] * STANDARD_GRAVITY * (p.radius * p.cos - p.span);
+      return energy;
+    }
+    reaction(force, vz, mass) {
+      let value = 0;
+      for (const [i, p] of this.pivots) value += (p.cos - 1) * force[i] - mass[i] * p.sin * vz[i] ** 2 / p.radius;
+      return value;
+    }
+  };
+
   // src/simulation.ts
   var STEP_SAFETY = 0.82;
+  var DISPERSIVE_STEP = 0.48;
   function isInTriangle(x, y, a, b, c) {
     const line = (p, q) => (q.x - p.x) * (y - p.y) - (q.y - p.y) * (x - p.x);
     return line(a, b) >= -1e-12 && line(b, c) >= -1e-12 && line(c, a) >= -1e-12;
   }
-  var Simulation = class {
+  var Simulation = class _Simulation {
     config;
     mesh;
     film;
@@ -2338,6 +3241,10 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
     sphereZ;
     sphereVz = 0;
     supportImpulse = 0;
+    options;
+    sphereRearmed = false;
+    waitingForFrontClearance = false;
+    rail = new RailMotion();
     zForce;
     inverseMass;
     damping;
@@ -2348,7 +3255,7 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
     activeCount = 0;
     candidates;
     candidateCount = 0;
-    aimFace;
+    aimFace = -1;
     weightByFace;
     contactNodes = [];
     contactWeights = [];
@@ -2372,6 +3279,7 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
     elasticEnergy = 0;
     constructor(raw, options = {}) {
       this.config = parseConfig(raw);
+      this.options = { ...options };
       this.damping = options.damping ?? AIR_DAMPING;
       this.fracture = options.fracture ?? true;
       this.refinement = options.refinement ?? 1;
@@ -2382,7 +3290,7 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
       if (this.config.material === "laminated") this.film = new Interlayer(this.config, this.mesh);
       if (this.config.material === "tempered" || this.film && this.config.plyTreatment !== "none") this.tempering = new Tempering(this.config, this.mesh);
       this.frontSurface = frontSurfaceZ(this.config);
-      const { faces, points, edges } = this.mesh;
+      const { faces, edges } = this.mesh;
       this.broken = new Uint8Array(edges.length);
       this.stress = new Float64Array(edges.length);
       this.bodyByFace = new Array(faces.length);
@@ -2395,18 +3303,30 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
       this.vz = new Float64Array(this.z.length);
       this.zForce = new Float64Array(this.z.length);
       this.inverseMass = new Float64Array(this.z.length);
-      const { aimX, aimY, radius } = this.config;
-      this.sphereZ = this.frontSurface + radius + APPROACH;
+      this.sphereZ = sphereLaunchZ(this.config);
+      this.weightByFace = new Float64Array(faces.length);
+      this.setFootprint();
+      this.rebuildCaches();
+    }
+    setFootprint() {
+      const { aimX, aimY, radius } = this.config, { faces, points } = this.mesh;
       this.aimFace = faces.findIndex(({ vertices: [i, j, k] }) => isInTriangle(aimX, aimY, points[i], points[j], points[k]));
       if (this.aimFace < 0) throw new Error("Точка воздействия не найдена в сетке.");
       const sigma = Math.max(0.55 * radius, 0.5 * this.config.width / this.config.columns);
-      this.weightByFace = Float64Array.from(faces, (face, index) => {
-        if (this.mesh.ply && index >= this.mesh.ply.faces) return 0;
+      for (let index = 0; index < (this.mesh.ply?.faces ?? faces.length); index++) {
+        const face = faces[index];
         const [a, b, c] = face.vertices.map((i) => points[i]);
         const x = (a.x + b.x + c.x) / 3, y = (a.y + b.y + c.y) / 3;
         const r2 = (x - aimX) ** 2 + (y - aimY) ** 2;
-        return r2 <= 9 * sigma ** 2 ? face.area * Math.exp(-r2 / (2 * sigma ** 2)) : 0;
-      });
+        this.weightByFace[index] = r2 <= 9 * sigma ** 2 ? face.area * Math.exp(-r2 / (2 * sigma ** 2)) : 0;
+      }
+    }
+    aimSphere(aimX, aimY) {
+      if (this.started || this.config.load !== "impact") throw new Error("Для нового прицела верните сферу на старт.");
+      const next = parseConfig({ ...this.config, aimX, aimY });
+      this.config.aimX = next.aimX;
+      this.config.aimY = next.aimY;
+      this.setFootprint();
       this.rebuildCaches();
     }
     get time() {
@@ -2415,12 +3335,55 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
     get stabilityStep() {
       return this.maxStep;
     }
+    contactSurfaceZ() {
+      if (!this.contactNodes.length) return null;
+      return this.frontSurface + this.contactDeflection();
+    }
+    contactDeflection() {
+      let position = 0;
+      for (let i = 0; i < this.contactNodes.length; i++) {
+        const node = this.contactNodes[i];
+        position += this.contactWeights[i] * this.rail.z(node, this.z[node]);
+      }
+      return position;
+    }
     start() {
       if (this.started) return;
-      if (this.ticks !== 0) throw new Error("Сбросьте образец перед новым экспериментом.");
+      if (this.ticks !== 0 && !this.sphereRearmed) throw new Error("Сбросьте образец перед новым экспериментом.");
       this.started = true;
       if (this.config.load === "impact") this.sphereVz = -this.config.speed;
-      this.evaluate(0, false);
+      if (this.sphereRearmed) {
+        this.evaluateLoad(this.time);
+        this.updateReaction();
+        this.sphereRearmed = false;
+      } else {
+        this.evaluate(this.time, false);
+      }
+    }
+    resetSphere() {
+      if (this.config.load !== "impact") throw new Error("Сфера доступна только при ударе.");
+      if (this.loadForce !== 0) {
+        this.distributeLoad(-this.loadForce);
+        this.loadForce = 0;
+        this.updateReaction();
+      }
+      this.sphereForce = this.loadForce = this.contactEnergy = this.framePeakForce = 0;
+      this.sphereZ = sphereLaunchZ(this.config);
+      this.sphereVz = 0;
+      this.started = false;
+      this.sphereRearmed = true;
+      this.waitingForFrontClearance = false;
+    }
+    withRestoredGlass() {
+      const fresh = new _Simulation(this.config, this.options);
+      fresh.ticks = this.ticks;
+      fresh.started = this.started;
+      fresh.sphereRearmed = this.sphereRearmed;
+      fresh.sphereZ = this.sphereZ;
+      fresh.sphereVz = this.sphereVz;
+      fresh.waitingForFrontClearance = this.config.load === "impact" && this.sphereZ < fresh.frontSurface + this.config.radius;
+      fresh.evaluate(fresh.time, false);
+      return fresh;
     }
     initializeDeflection(field) {
       if (this.started || this.ticks) throw new Error("Начальное смещение задаётся до первого шага.");
@@ -2431,14 +3394,17 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
       }
       if (this.z.some((value) => !Number.isFinite(value))) throw new Error("Начальный прогиб должен быть конечным.");
       if (this.film) {
-        for (const [i, p] of this.mesh.points.entries()) this.film.z[i] = this.film.pinned[i] ? 0 : field(p.x, p.y);
+        for (let c = 0; c < 3 * this.mesh.ply.faces; c++) {
+          const i = this.film.nodeAt(c), p = this.mesh.points[this.mesh.cornerVertex[c]];
+          this.film.z[i] = this.film.pinned[i] ? 0 : field(p.x, p.y);
+        }
       }
       this.evaluate(0, false);
     }
     rebuildCaches() {
       const { cornerNode, nodeMass, pinned, faceComponent, components, nodeFace } = this.topology;
       const boundedRow = new Float64Array(nodeMass.length);
-      this.inverseMass = nodeMass.map((m, id) => pinned[id] || !this.film && !components[faceComponent[nodeFace[id]]].supported ? 0 : 1 / m);
+      this.inverseMass = nodeMass.map((m, id) => pinned[id] || this.bodyByFace[nodeFace[id]] || !this.film && !components[faceComponent[nodeFace[id]]].supported ? 0 : 1 / m);
       this.film?.rebind(this.topology);
       let count = 0;
       for (const [i, edge] of this.mesh.edges.entries()) {
@@ -2482,7 +3448,8 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
       let shellBound = 0;
       for (const row of boundedRow) shellBound = Math.max(shellBound, row);
       const limit = shellBound + contactBound + (this.film?.stiffnessBound ?? 0);
-      this.maxStep = limit > 0 ? Math.min(TICK, STEP_SAFETY / Math.sqrt(limit)) : TICK;
+      const safety = this.options.jitter === void 0 ? DISPERSIVE_STEP : STEP_SAFETY;
+      this.maxStep = limit > 0 ? Math.min(TICK, safety / Math.sqrt(limit)) : TICK;
       if (this.film) this.maxStep = Math.min(this.maxStep, 0.5 / this.film.dampingBound);
     }
     evaluate(time, allowBreak) {
@@ -2514,26 +3481,44 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
       this.peakStress = Math.max(this.peakStress, stress);
       this.elasticEnergy = elastic;
       this.film?.evaluate(u, this.vz, force);
+      this.rail.update(u);
+      this.rail.addGravity(force, this.topology.nodeMass);
+      this.evaluateLoad(time);
+      this.updateReaction();
+    }
+    distributeLoad(load) {
+      for (let i = 0; i < this.contactNodes.length; i++) {
+        const node = this.contactNodes[i];
+        this.zForce[node] -= load * this.contactWeights[i] * this.rail.normal(node);
+      }
+    }
+    evaluateLoad(time) {
       this.sphereForce = 0;
       this.loadForce = 0;
       this.contactEnergy = 0;
       if (this.started && this.contactNodes.length) {
         if (this.config.load === "impact") {
-          let position = 0;
-          for (let i = 0; i < this.contactNodes.length; i++) position += this.contactWeights[i] * u[this.contactNodes[i]];
+          const position = this.contactDeflection();
           const overlap = this.frontSurface + this.config.radius + position - this.sphereZ;
-          if (overlap > 0) {
+          if (overlap <= 0) this.waitingForFrontClearance = false;
+          if (overlap > 0 && !this.waitingForFrontClearance) {
             this.sphereForce = this.loadForce = CONTACT_STIFFNESS * overlap;
             this.contactEnergy = 0.5 * this.loadForce * overlap;
           }
         } else {
           this.loadForce = this.config.loadN * Math.min(1, time / RAMP_TIME);
         }
-        for (let i = 0; i < this.contactNodes.length; i++) force[this.contactNodes[i]] -= this.loadForce * this.contactWeights[i];
+        this.distributeLoad(this.loadForce);
       }
       this.peakForce = Math.max(this.peakForce, this.loadForce);
       this.framePeakForce = Math.max(this.framePeakForce, this.loadForce);
-      this.reaction = 0;
+    }
+    updateReaction() {
+      const force = this.zForce;
+      this.reaction = this.rail.reaction(force, this.vz, this.topology.nodeMass);
+      if (this.loadForce) for (let i = 0; i < this.contactNodes.length; i++) {
+        this.reaction += this.loadForce * this.contactWeights[i] * (1 - this.rail.normal(this.contactNodes[i]));
+      }
       const pinned = this.topology.pinned;
       for (let i = 0; i < force.length; i++) if (pinned[i]) this.reaction -= force[i];
       if (this.film) {
@@ -2559,19 +3544,27 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
         z[node] = this.z[old.cornerNode[corner]];
         vz[node] = this.vz[old.cornerNode[corner]];
       }
+      const previousRail = this.rail;
       this.topology = next;
       this.z = z;
       this.vz = vz;
       this.zForce = new Float64Array(z.length);
-      for (const component of next.components) {
-        if (this.film || component.supported || this.bodyByFace[component.faces[0]]) continue;
-        this.detach(component.faces, time);
+      if (this.film?.tears) {
+        const offset = this.mesh.ply.faces;
+        for (const stack of this.film.tears.freePackages(this.broken)) {
+          this.detach([...stack, ...stack.map((f) => f + offset)], time, old, stack);
+        }
+      } else if (!this.film) {
+        for (const component of next.components) {
+          if (!component.supported && !this.bodyByFace[component.faces[0]]) this.detach(component.faces, time, old);
+        }
       }
+      this.rail = RailMotion.bind(this.mesh, next, z, vz, previousRail, old);
       this.events.push({ time, brokenEdges: this.brokenCount, detached: this.rigidBodies.length });
       this.rebuildCaches();
       this.evaluate(time, false);
     }
-    detach(faces, time) {
+    detach(faces, time, old, filmFaces = []) {
       const byNode = /* @__PURE__ */ new Map();
       const samples = [];
       const { cornerNode, nodeMass } = this.topology;
@@ -2581,10 +3574,31 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
           if (byNode.has(node)) continue;
           const { x, y } = this.mesh.points[this.mesh.cornerVertex[corner]];
           byNode.set(node, samples.length);
-          samples.push({ position: [x, y + PANE_CENTER_Y, this.z[node]], velocity: [0, 0, this.vz[node]], mass: nodeMass[node] });
+          const former = old.cornerNode[corner];
+          const ply = this.mesh.ply, offset = ply ? face < ply.faces ? ply.frontZ : ply.rearZ : 0;
+          samples.push({
+            position: this.rail.position(former, [x, y + PANE_CENTER_Y, this.z[node] + offset]),
+            velocity: this.rail.velocity(former, this.vz[node]),
+            mass: nodeMass[node]
+          });
         }
       }
+      const filmNodes = /* @__PURE__ */ new Map(), film = this.film;
+      for (const face of filmFaces) for (let k = 0; k < 3; k++) {
+        const c = 3 * face + k, node = film.nodeAt(c);
+        if (filmNodes.has(node)) continue;
+        filmNodes.set(node, samples.length);
+        samples.push({ mass: film.mass[node], position: film.cornerPosition(c), velocity: [0, 0, film.vz[node]] });
+      }
       const body = makeRigidBody(samples, this.config.thickness, time);
+      for (const face of filmFaces) {
+        const tears = film.tears;
+        tears.bodies[face] = body;
+        for (let k = 0; k < 3; k++) {
+          const c = 3 * face + k;
+          tears.local[c] = body.localPoints[filmNodes.get(film.nodeAt(c))];
+        }
+      }
       for (const face of faces) {
         this.bodyByFace[face] = body;
         for (let k = 0; k < 3; k++) {
@@ -2625,7 +3639,8 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
           }
           elapsed += dt;
           this.minimumStep = Math.min(this.minimumStep, dt);
-          this.evaluate(this.time + elapsed, this.fracture);
+          const substepTime = TICK - elapsed <= 1e-13 ? end : this.time + elapsed;
+          this.evaluate(substepTime, this.fracture);
           for (let i = 0; i < z.length; i++) {
             if (inverse[i]) vz[i] = damping * (vz[i] + half * this.zForce[i] * inverse[i]);
           }
@@ -2635,7 +3650,8 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
           }
           if (this.started && this.config.load === "impact") this.sphereVz += half * this.sphereForce / this.config.mass;
           this.supportImpulse += half * (reactionBefore + this.reaction);
-          if (this.candidateCount) this.applyCracks(this.time + elapsed);
+          const filmSplit = this.fracture && this.film?.tears && this.film.split();
+          if (this.candidateCount || filmSplit) this.applyCracks(substepTime);
         }
         for (const body of this.rigidBodies) {
           const duration = end - Math.max(this.time, body.bornAt);
@@ -2654,16 +3670,17 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
       const { x, y } = this.mesh.points[this.mesh.cornerVertex[corner]];
       const ply = this.mesh.ply;
       const offset = ply ? corner < 3 * ply.faces ? ply.frontZ : ply.rearZ : 0;
-      return [x, y + PANE_CENTER_Y, this.z[this.topology.cornerNode[corner]] + offset];
+      const node = this.topology.cornerNode[corner];
+      return this.rail.position(node, [x, y + PANE_CENTER_Y, this.z[node] + offset]);
     }
     normalMomentum() {
       let total = this.config.mass * this.sphereVz;
       if (this.film) {
-        for (const [i, m] of this.film.mass.entries()) total += m * this.film.vz[i];
+        for (const [i, m] of this.film.mass.entries()) if (!this.film.movingInBody(i)) total += m * this.film.vz[i];
       }
       for (const body of this.rigidBodies) total += body.mass * body.velocity[2];
       for (const [i, mass] of this.topology.nodeMass.entries()) {
-        if (this.inverseMass[i]) total += mass * this.vz[i];
+        if (this.inverseMass[i]) total += mass * this.vz[i] * this.rail.normal(i);
       }
       return total;
     }
@@ -2678,7 +3695,7 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
         if (this.bodyByFace[this.topology.nodeFace[i]]) continue;
         mass += m;
         kinetic += 0.5 * m * this.vz[i] ** 2;
-        deflection = Math.max(deflection, Math.abs(this.z[i]));
+        deflection = Math.max(deflection, Math.abs(this.rail.z(i, this.z[i])));
         if (this.mesh.ply && this.topology.nodeFace[i] >= this.mesh.ply.faces) rearDeflection = Math.max(rearDeflection, Math.abs(this.z[i]));
       }
       for (const [i, m] of this.mesh.cornerMass.entries()) {
@@ -2691,11 +3708,15 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
         tick: this.ticks,
         faces: this.mesh.faces.length,
         nodes: this.z.length + (film?.z.length ?? 0),
+        sphereZ: this.sphereZ,
+        sphereVz: this.sphereVz,
+        aimX: this.config.aimX,
+        aimY: this.config.aimY,
         broken: this.brokenCount,
         crackLength: this.crackLength,
         components: this.topology.components.length,
         detached: this.rigidBodies.length,
-        mass: mass + (film?.totalMass ?? 0),
+        mass: mass + (film?.flexibleMass ?? 0),
         peakStress: this.peakStress,
         currentStress: this.currentStress,
         deflection,
@@ -2706,7 +3727,7 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
         elasticEnergy: this.elasticEnergy,
         impactorEnergy: 0.5 * this.config.mass * this.sphereVz ** 2,
         glassKinetic: kinetic,
-        gravityEnergy: gravity + (film?.gravityEnergy ?? 0),
+        gravityEnergy: gravity + this.rail.potential(this.topology.nodeMass) + (film?.gravityEnergy ?? 0),
         fractureWork: this.fractureWork,
         removedElasticEnergy: this.removedEnergy,
         contactEnergy: this.contactEnergy,
@@ -2714,8 +3735,9 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
         frontBroken: this.brokenCount - this.rearBroken,
         rearBroken: this.rearBroken,
         retained: film?.retained ?? 0,
+        filmTears: film?.tears?.count ?? 0,
         filmMass: film?.totalMass ?? 0,
-        filmKinetic: film?.mass.reduce((sum, m, i) => sum + 0.5 * m * film.vz[i] ** 2, 0) ?? 0,
+        filmKinetic: film?.mass.reduce((sum, m, i) => film.movingInBody(i) ? sum : sum + 0.5 * m * film.vz[i] ** 2, 0) ?? 0,
         rearDeflection,
         filmDeflection: film?.z.reduce((max, z) => Math.max(max, Math.abs(z)), 0) ?? 0,
         interlayerEnergy: film?.energy ?? 0,
@@ -2733,10 +3755,13 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
         for (let k = 0; k < 8; k++) hash = Math.imul(hash ^ bits.getUint8(k), 16777619);
       };
       for (const value of [this.ticks, this.sphereZ, this.sphereVz, ...this.z, ...this.vz, ...this.broken]) write(value);
+      if (this.sphereRearmed) write(-1);
+      if (this.waitingForFrontClearance) write(-2);
       if (this.film) {
         for (const value of this.film.z) write(value);
         for (const value of this.film.vz) write(value);
         write(this.film.dissipated);
+        if (this.film.tears) for (const value of this.film.tears.broken) write(value);
       }
       if (this.tempering) {
         for (const value of this.tempering.arrival) write(value);
@@ -2938,7 +3963,8 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
         const threshold = tempered.surfaceCompression + annealedThreshold;
         const seeded = material.canBreak(i, 1.01 * threshold, edge.fractureWork, 0);
         material.open(i, 0);
-        const j = mesh.faces[edge.faces[0]].edges.find((k) => k !== i);
+        const j = material.arrival.findIndex(Number.isFinite);
+        if (j < 0) throw new Error("Контрольная трещина не продолжилась ни от одной вершины.");
         const early = material.canBreak(j, 0, mesh.edges[j].fractureWork, 0);
         const arrived = material.canBreak(j, 0, mesh.edges[j].fractureWork, material.arrival[j]);
         const dz = 2 * threshold / Math.abs(edge.coefficients[2] * edge.stressFactor);
@@ -3136,6 +4162,229 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
     }
   ];
 
+  // src/flight.ts
+  function flightPath(config, surface = frontSurfaceZ(config)) {
+    const at = (z) => [config.aimX, PANE_CENTER_Y + config.aimY, z];
+    const start = sphereLaunchZ(config), plane = surface ?? frontSurfaceZ(config);
+    const contactCenter = Math.min(start, plane + config.radius);
+    return {
+      start: at(start),
+      target: at(plane),
+      end: at(surface === null ? plane - APPROACH : contactCenter),
+      seconds: Math.max(0, start - contactCenter) / config.speed,
+      opening: surface === null
+    };
+  }
+
+  // src/operation-validation.ts
+  function directionBias(mesh) {
+    let x = 0, y = 0, length2 = 0;
+    for (const e of mesh.edges) {
+      if (e.faces[1] < 0) continue;
+      const [a, b] = e.left.map((c) => mesh.points[mesh.cornerVertex[c]]);
+      const u = (b.x - a.x) / e.length, v = (b.y - a.y) / e.length;
+      const real = u * (u * u - 3 * v * v), imag = v * (3 * u * u - v * v);
+      x += e.length * (real * real - imag * imag);
+      y += e.length * 2 * real * imag;
+      length2 += e.length;
+    }
+    return Math.sqrt(x * x + y * y) / length2;
+  }
+  var operationChecks = [
+    {
+      id: "separate-reset",
+      title: "Раздельный сброс",
+      class: "Инвариант",
+      detail: "Повторный запуск сферы по повреждённому триплексу и замена образца во время полёта.",
+      investigate: "Сверьте счётчики, скорость и прогиб в строках CSV до и после отметки сброса.",
+      evaluate() {
+        const sim = new Simulation(PRESETS.laminated), launch = sim.sphereZ;
+        sim.start();
+        sim.step(30);
+        const before = sim.snapshot(), z = sim.z.slice(), v = sim.vz.slice(), film = sim.film.z.slice();
+        sim.resetSphere();
+        const after = sim.snapshot();
+        const kept = z.every((x, i) => x === sim.z[i]) && v.every((x, i) => x === sim.vz[i]) && film.every((x, i) => x === sim.film.z[i]);
+        sim.start();
+        sim.step();
+        const fresh = sim.withRestoredGlass(), glass = fresh.snapshot();
+        return { measurements: [
+          metric("Разрывы до возврата", before.broken, "", "Опыт должен включать повреждённое стекло.", { lower: 1 }),
+          exact("Сохранённые узлы и разрывы", Number(kept && before.broken === after.broken && before.interlayerDissipation === after.interlayerDissipation), 1, "Возврат сферы сохраняет состояние обоих листов и плёнки."),
+          exact("Старт и покой сферы", Number(after.sphereZ === launch && after.sphereVz === 0 && after.contactForce === 0), 1, "В стартовой позиции до запуска сфера покоится и свободна от контактного усилия."),
+          exact("Часы при двух сбросах", Number(before.tick === after.tick && sim.ticks === fresh.ticks), 1, "Мгновенная операция выполняется между физическими кадрами."),
+          exact("Траектория при замене", Number(sim.sphereZ === fresh.sphereZ && sim.sphereVz === fresh.sphereVz && sim.sphereVz === -sim.config.speed), 1, "В свободном полёте скорость равна скорости запуска. Замена образца сохраняет координату и скорость."),
+          exact("Целые листы и ненагруженная плёнка", Number(glass.broken === 0 && glass.detached === 0 && glass.deflection === 0 && glass.interlayerDissipation === 0), 1, "Новый плоский образец имеет исходную топологию и нулевое накопленное повреждение.")
+        ] };
+      }
+    },
+    {
+      id: "flight",
+      title: "Предпросмотр броска",
+      class: "Аналитика",
+      detail: "Свободный полёт к плоскости переднего листа для трёх материалов при смещении точки у кромки.",
+      investigate: "Сверьте радиус, исходный зазор, смещение переднего листа триплекса и знак скорости Z.",
+      evaluate() {
+        let positionError = 0, timeError = 0, alignmentError = 0;
+        for (const config of [DEFAULT, PRESETS.tempered, PRESETS.laminated]) {
+          const cfg = { ...config, aimX: config.width / 2, aimY: -config.height / 4 };
+          const sim = new Simulation(cfg), path = flightPath(cfg);
+          sim.start();
+          sim.step();
+          positionError = Math.max(
+            positionError,
+            Math.abs(sim.sphereZ - (path.start[2] - cfg.speed * TICK)),
+            Math.abs(path.end[2] - cfg.radius - frontSurfaceZ(cfg))
+          );
+          timeError = Math.max(timeError, Math.abs(path.seconds - APPROACH / cfg.speed));
+          alignmentError = Math.max(alignmentError, Math.abs(path.target[0] - cfg.aimX), Math.abs(path.target[1] - (PANE_CENTER_Y + cfg.aimY)));
+        }
+        return { measurements: [
+          near("Центр сферы и первое касание", positionError, 0, ROUND_OFF_RELATIVE * APPROACH, "м", "На участке свободного хода скорость постоянна. У поверхности расстояние от центра равно радиусу."),
+          near("Время до касания", timeError, 0, ROUND_OFF_RELATIVE * APPROACH / DEFAULT.speed, "с", "Для целой неподвижной панели t = зазор / скорость."),
+          exact("Смещение линии по X или Y", alignmentError, 0, "До касания траектория направлена по нормали.")
+        ] };
+      }
+    },
+    {
+      id: "mesh-directions",
+      title: "Направления трещин и сетки",
+      class: "Инвариант",
+      detail: "Три seed на одинаковом прямоугольнике. Измеряется выраженность трёх направлений решётки.",
+      investigate: "Проверьте размещение точек, рёбра Делоне, ориентацию треугольников и покрытие края.",
+      evaluate() {
+        const current = [], old = [];
+        let areaError = 0, affineError = 0;
+        for (const seed of [1, DEFAULT.seed, 65537]) {
+          const cfg = { ...DEFAULT, seed }, mesh = makeMesh(cfg);
+          current.push({ x: seed, y: directionBias(mesh) });
+          old.push({ x: seed, y: directionBias(makeMesh(cfg, 0.11)) });
+          areaError = Math.max(areaError, Math.abs(mesh.area / (cfg.width * cfg.height) - 1));
+          for (const e of mesh.edges) {
+            if (e.faces[1] < 0) continue;
+            const corners = [e.left[0], e.left[1], e.left[2], e.right[2]];
+            const bend = corners.reduce((sum, c, i) => {
+              const p = mesh.points[mesh.cornerVertex[c]];
+              return sum + e.coefficients[i] * (0.3 * p.x - 0.4 * p.y);
+            }, 0);
+            affineError = Math.max(affineError, Math.abs(bend));
+          }
+        }
+        return { measurements: [
+          exact("Снижение направленности на каждой сетке", Number(current.every((p, i) => p.y < old[i].y)), 1, "Для трёх осей решётки шестая гармоника равна единице, для изотропного набора стремится к нулю. Сравниваются одинаковые размеры и seed."),
+          near("Относительная ошибка площади", areaError, 0, ROUND_OFF_RELATIVE, "", "Треугольники должны покрывать прямоугольник один раз. Допуск совпадает с исходной проверкой площади."),
+          near("Изгиб при общем наклоне", affineError, 0, ROUND_OFF_RELATIVE, "рад", "У плоскости градиент одинаков с обеих сторон каждого ребра.")
+        ], chart: { title: "Шестая гармоника направлений", xLabel: "seed", yLabel: "модуль", series: [{ name: "Делоне", points: current }, { name: "Исходная сетка", points: old }] } };
+      }
+    },
+    {
+      id: "rail",
+      title: "Осколок на боковой опоре",
+      class: "Аналитика",
+      detail: "Изолированная ячейка поворачивается вокруг ребра опоры на 60°. Проверяются все три длины и обе опорные вершины.",
+      investigate: "Проверьте радиус относительно оси опоры и переход от длины дуги к мировым координатам.",
+      evaluate() {
+        const cfg = { ...DEFAULT, support: "sides" }, mesh = makeMesh(cfg);
+        const edge = mesh.edges.find((e) => e.supported), face = edge.faces[0], vertices = mesh.faces[face].vertices.map((i) => mesh.points[i]);
+        const cut = new Uint8Array(mesh.edges.length);
+        for (const e of mesh.faces[face].edges) if (mesh.edges[e].faces[1] >= 0) cut[e] = 1;
+        const top = partition(mesh, cut), u = new Float64Array(top.nodeMass.length);
+        const motion = RailMotion.bind(mesh, top, u, u.slice(), new RailMotion(), top);
+        const axis = mesh.points[mesh.cornerVertex[edge.left[0]]].x, angle = Math.PI / 3;
+        const nodes = [0, 1, 2].map((k) => top.cornerNode[3 * face + k]);
+        for (const [i, n] of nodes.entries()) u[n] = (vertices[i].x - axis) * angle;
+        motion.update(u);
+        const p = vertices.map((v, i) => motion.position(nodes[i], [v.x, v.y, u[nodes[i]]]));
+        let lengthError = 0, positionError = 0;
+        for (let i = 0; i < 3; i++) {
+          const j = (i + 1) % 3, v = vertices[i], d = v.x - axis;
+          const length2 = Math.hypot(...p[i].map((x, k) => x - p[j][k]));
+          lengthError = Math.max(lengthError, Math.abs(length2 / Math.hypot(v.x - vertices[j].x, v.y - vertices[j].y) - 1));
+          positionError = Math.max(positionError, Math.hypot(p[i][0] - axis - d * Math.cos(angle), p[i][1] - v.y, p[i][2] - d * Math.sin(angle)));
+        }
+        return { measurements: [
+          near("Изменение длин рёбер", lengthError, 0, ROUND_OFF_RELATIVE, "", "Жёсткий поворот сохраняет длину каждого ребра."),
+          near("Положение вершин", positionError, 0, ROUND_OFF_RELATIVE * cfg.width, "м", "Обе точки на оси неподвижны. Свободная вершина движется по окружности.")
+        ] };
+      }
+    },
+    {
+      id: "tempered-side",
+      title: "Разрушение у боковых опор",
+      class: "Сценарий",
+      detail: "Воспроизведение опыта с листом 960 × 680 × 6 мм, боковыми рейками, 75 МПа и ударом в точке (99,896; 95,371) мм.",
+      investigate: "Сверьте конечный поворот закреплённых ячеек и перенос координат в момент отделения.",
+      evaluate() {
+        const sim = new Simulation(PRESETS.temperedSide), original = /* @__PURE__ */ new Map();
+        const trace = [];
+        let drift = 0;
+        sim.start();
+        for (let i = 0; i < 300; i++) {
+          sim.step();
+          if (i > 8 && i % 12 !== 11) continue;
+          for (const c of sim.topology.components) {
+            if (!c.supported || c.faces.length !== 1) continue;
+            const f = c.faces[0], p = [0, 1, 2].map((k) => sim.cornerPosition(3 * f + k));
+            const lengths = p.map((v, k) => Math.hypot(...v.map((x, j) => x - p[(k + 1) % 3][j])));
+            const first = original.get(f);
+            if (first) for (let k = 0; k < 3; k++) drift = Math.max(drift, Math.abs(lengths[k] / first[k] - 1));
+            else original.set(f, lengths);
+          }
+          trace.push({ x: sim.time * 1e3, y: sim.rigidBodies.length });
+        }
+        return { measurements: [
+          metric("Проверенные ячейки у опор", original.size, "", "Должна существовать хотя бы одна ячейка с одним опорным ребром для проверки вращения.", { lower: 1 }),
+          near("Дрейф длины после изоляции ячейки", drift, 0, ROUND_OFF_RELATIVE, "", "Вращение вокруг прямой рейки сохраняет расстояния между всеми точками жёсткого треугольника."),
+          metric("Свободные фрагменты", sim.rigidBodies.length, "", "Разрушающее нагружение должно проверить переход в свободное движение.", { lower: 1 })
+        ], chart: { title: "Отделение от рамы", xLabel: "t, мс", yLabel: "шт.", series: [{ name: "Свободные фрагменты", points: trace }] } };
+      }
+    },
+    {
+      id: "pvb-tear",
+      title: "Сквозной разрыв плёнки PVB",
+      class: "Сценарий",
+      detail: "Порог растяжения проверяется заданным наклоном плёнки. Затем триплекс 6 + 0,76 + 3 мм нагружается в центре до 2500 Н.",
+      investigate: "Проверьте удлинение по нормали к разрезу, раздельную нумерацию узлов и последний путь к опоре через все три слоя.",
+      evaluate() {
+        const sim = new Simulation(PRESETS.tearable), film = sim.film, tears = film.tears;
+        const edgeID = tears.mesh.edges.findIndex((e) => e.faces[1] >= 0), edge = tears.mesh.edges[edgeID];
+        const [a, b] = edge.left.map((c) => tears.mesh.points[tears.mesh.cornerVertex[c]]);
+        const setStrain = (strain) => {
+          const slope = Math.sqrt((1 + strain) ** 2 - 1);
+          for (const [c, n] of tears.topology.cornerNode.entries()) {
+            const p = tears.mesh.points[tears.mesh.cornerVertex[c]];
+            film.z[n] = slope * (-(b.y - a.y) * p.x + (b.x - a.x) * p.y) / edge.length;
+            film.vz[n] = p.x - p.y;
+          }
+        };
+        setStrain(0.99 * PVB_BREAK_STRAIN);
+        const below = film.split(), momentum = () => film.mass.reduce((sum, m, i) => sum + m * film.vz[i], 0);
+        setStrain(1.01 * PVB_BREAK_STRAIN);
+        const p0 = momentum(), split = film.split(), p1 = momentum(), repeated = film.split();
+        const run = new Simulation(PRESETS.tearable), mass = run.snapshot().mass;
+        const cracks = [], parts = [];
+        let massError = 0;
+        run.start();
+        for (let i = 0; i < 30; i++) {
+          run.step();
+          const s = run.snapshot();
+          massError = Math.max(massError, Math.abs(s.mass - mass));
+          cracks.push({ x: s.time * 1e3, y: s.filmTears });
+          parts.push({ x: s.time * 1e3, y: s.detached });
+        }
+        const last = run.snapshot();
+        return { measurements: [
+          exact("Разрыв ниже порога", Number(below), 0, "При однородном наклоне все направленные удлинения ниже заданного главного удлинения."),
+          exact("Срабатывание на заданном ребре", Number(split && tears.broken[edgeID] && !repeated), 1, "В направлении максимального растяжения порог превышен. Повторное вычисление на той же форме не создаёт нового разрыва."),
+          near("Изменение импульса при разрезе", p1 - p0, 0, ROUND_OFF_RELATIVE * film.totalMass, "Н·с", "Массы углов переносятся с той же скоростью. Масштаб контрольной скорости 1 м/с."),
+          metric("Разрывы плёнки в опыте", last.filmTears, "", "Сильное нагружение должно перекрыть порог хотя бы в одном сечении.", { lower: 1 }),
+          metric("Отделённые пакеты", last.detached, "", "Сценарий проверяет потерю последнего пути к опоре после сквозного разрыва всех слоёв.", { lower: 1 }),
+          near("Максимальный дрейф общей массы", massError, 0, mass * ROUND_OFF_RELATIVE, "кг", "Масса каждого участка PVB и стекла учитывается один раз, включая отделённые пакеты.")
+        ], chart: { title: "Разрыв и отделение", xLabel: "t, мс", yLabel: "количество", series: [{ name: "Разрывы PVB", points: cracks }, { name: "Свободные пакеты", points: parts }] } };
+      }
+    }
+  ];
+
   // src/validation.ts
   function rmsDifference(a, b) {
     return Math.sqrt(a.reduce((sum, value, i) => sum + (value - b[i]) ** 2, 0) / a.length);
@@ -3326,7 +4575,7 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
       detail: "В эталонном разрезе удалены три связи одного внутреннего треугольника.",
       investigate: "Проверьте таблицу смежности, обход вокруг узла и крепление по граничным рёбрам.",
       evaluate() {
-        const m = makeMesh({ ...DEFAULT, columns: 12 });
+        const m = makeMesh({ ...DEFAULT, columns: 12 }, 0.11);
         const center = m.faces.findIndex((face) => face.vertices.every((i) => Math.hypot(m.points[i].x, m.points[i].y) < 0.14));
         if (center < 0) throw new Error("В контрольной области отсутствует треугольник.");
         const cut = new Uint8Array(m.edges.length);
@@ -3347,10 +4596,10 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
       id: "fracture",
       title: "Фрагментация при ударе",
       class: "Сценарий",
-      detail: "Штатный удар с проверкой разрушения, отделения, конечности состояния и сохранения массы.",
+      detail: "Штатный удар на исходной контрольной сетке с проверкой разрушения, пика усилия, отделения и массы.",
       investigate: "Проверьте нагрузку, пороги шарниров, перепривязку степеней свободы и массы отделившихся тел.",
       evaluate() {
-        const sim = new Simulation(DEFAULT);
+        const sim = new Simulation(DEFAULT, { jitter: 0.11 });
         const expectedMass = DEFAULT.width * DEFAULT.height * DEFAULT.thickness * DEFAULT.density;
         const breaks = [], pieces = [];
         let drift = 0, maximumRecordedForce = 0;
@@ -3505,7 +4754,8 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
         ] };
       }
     },
-    ...materialChecks
+    ...materialChecks,
+    ...operationChecks
   ];
   var CASES = checks.map(({ id, title, class: type, detail }) => ({ id, title, class: type, detail }));
   function validateCase(id) {
@@ -3552,11 +4802,11 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
 "use strict";
 (() => {
   // src/config.ts
-  var VERSION = "0.2.1";
+  var VERSION = "0.2.2";
   var TICK = 1 / 240;
   var DECK_Y = 0.1;
   var PANE_CENTER_Y = 0.6;
-  var EXPERIMENT_TICKS = 300;
+  var APPROACH = 0.1;
   var MATERIALS = {
     annealed: "Отожжённое стекло",
     tempered: "Закалённое стекло",
@@ -3564,6 +4814,7 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
   };
   var DEFAULT = Object.freeze({
     material: "annealed",
+    filmFailure: "continuous",
     surfaceCompression: 75e6,
     filmThickness: 76e-5,
     rearThickness: 3e-3,
@@ -3592,7 +4843,9 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
     side: { ...DEFAULT, support: "sides", aimX: -0.275, aimY: 0.12 },
     elastic: { ...DEFAULT, load: "ramp", loadN: 65, aimX: 0, aimY: 0 },
     tempered: { ...DEFAULT, material: "tempered", thickness: 4e-3, mass: 0.65 },
-    laminated: { ...DEFAULT, material: "laminated", thickness: 3e-3 }
+    temperedSide: { ...DEFAULT, material: "tempered", support: "sides", speed: 12, mass: 1.2, radius: 0.021, aimX: 0.099896, aimY: 0.095371 },
+    laminated: { ...DEFAULT, material: "laminated", thickness: 3e-3 },
+    tearable: { ...DEFAULT, material: "laminated", filmFailure: "tearable", load: "ramp", loadN: 2500, aimX: 0, aimY: 0 }
   };
   var ranges = {
     surfaceCompression: [3e7, 15e7],
@@ -3619,6 +4872,7 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
     if (typeof raw !== "object" || raw === null) throw new Error("Ожидался объект конфигурации.");
     const data = {
       material: DEFAULT.material,
+      filmFailure: DEFAULT.filmFailure,
       surfaceCompression: DEFAULT.surfaceCompression,
       filmThickness: DEFAULT.filmThickness,
       rearThickness: DEFAULT.rearThickness,
@@ -3637,6 +4891,7 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
     if (data.support !== "all" && data.support !== "sides") throw new Error("Неизвестная опора.");
     if (data.load !== "impact" && data.load !== "ramp") throw new Error("Неизвестное нагружение.");
     if (typeof data.material !== "string" || !Object.hasOwn(MATERIALS, data.material)) throw new Error("Неизвестный материал.");
+    if (data.filmFailure !== "continuous" && data.filmFailure !== "tearable") throw new Error("Неизвестный режим разрыва PVB.");
     if (typeof data.plyTreatment !== "string" || !["none", "front", "rear", "both"].includes(data.plyTreatment)) throw new Error("Неизвестная обработка листов.");
     const config = Object.fromEntries(Object.keys(DEFAULT).map((key) => [key, data[key]]));
     if (Math.abs(config.aimX) > config.width / 2 || Math.abs(config.aimY) > config.height / 2) {
@@ -3649,6 +4904,9 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
   }
   function frontSurfaceZ(config) {
     return config.material === "laminated" ? config.thickness + config.filmThickness / 2 : config.thickness / 2;
+  }
+  function sphereLaunchZ(config) {
+    return frontSurfaceZ(config) + config.radius + APPROACH;
   }
 
   // src/math.ts
@@ -3663,6 +4921,10 @@ summary { cursor: pointer; font-size: 12px; color: #c7d6cb; padding: 11px 15px; 
   ];
   var length = (a) => Math.hypot(...a);
   var normalize = (a) => scale(a, 1 / (length(a) || 1));
+
+  // src/film-tear.ts
+  var PVB_BREAK_STRAIN = 2.7;
+  var LIMIT_SLOPE = Math.sqrt((1 + PVB_BREAK_STRAIN) ** 2 - 1);
 
   // src/simulation.ts
   var PlaybackClock = class {
@@ -3950,7 +5212,7 @@ uniform mat4 vp;
 out float style;
 void main() {
   gl_Position=vp*vec4(p,1.);
-  gl_Position.z -= .00013*gl_Position.w;
+  gl_Position.z -= .000001*gl_Position.w;
   style=kind;
 }`;
   var lineFragment = `#version 300 es
@@ -3962,9 +5224,9 @@ uniform int mode;
 out vec4 outColor;
 void main() {
   if(gl_FragCoord.z > texture(sceneDepth,gl_FragCoord.xy/viewport.xy).r+.000025) discard;
-  if(mode==0 && style<.5) discard;
+  if(mode==0 && (style<.5 || style>2.5)) discard;
   if(mode==3 && style<.5) discard;
-  if(style>1.5) outColor=vec4(.81,.96,.87,.86);
+  if(style>1.5) outColor=mode==0 ? vec4(.76,.89,.83,.54) : vec4(.81,.96,.87,.86);
   else if(style>.5) outColor=vec4(.49,.75,.68,.72);
   else if(mode==1) outColor=vec4(.032,.08,.10,.43);
   else outColor=vec4(.47,.77,.70,.42);
@@ -4048,6 +5310,7 @@ void main() { outColor = texture(scene, uv); }`;
     lastConfig;
     lastFrame;
     lastMode = -1;
+    lastFlight;
     drag;
     eye() {
       const horizontal = Math.cos(this.pitch) * this.distance;
@@ -4082,7 +5345,7 @@ void main() { outColor = texture(scene, uv); }`;
       if (hit <= 0) return;
       this.aim(eye[0] + hit * ray[0], eye[1] + hit * ray[1] - PANE_CENTER_Y, stageOnly);
     }
-    draw(config, frame, mode) {
+    draw(config, frame, mode, flight) {
       const dp = Math.min(devicePixelRatio, 1.4);
       const width = Math.round(this.canvas.clientWidth * dp), height = Math.round(this.canvas.clientHeight * dp);
       if (!width || !height) return;
@@ -4092,15 +5355,23 @@ void main() { outColor = texture(scene, uv); }`;
         this.dirty = true;
       }
       const newConfig = this.lastConfig !== config, newFrame = this.lastFrame !== frame;
-      if (!this.dirty && !newFrame && !newConfig && mode === this.lastMode) return;
+      const repaint = this.dirty || newFrame || newConfig || mode !== this.lastMode;
+      if (!repaint && flight === this.lastFlight) return;
       const eye = this.eye(), vp = viewProjection(eye, this.target, width / height, FIELD_OF_VIEW);
-      this.paint(config, frame, mode, { width, height, eye, vp, newConfig, newFrame });
+      if (repaint) this.paint(config, frame, mode, { width, height, eye, vp, newConfig, newFrame });
       this.dirty = false;
       this.lastConfig = config;
       this.lastFrame = frame;
       this.lastMode = mode;
-      const mark = project([config.aimX, PANE_CENTER_Y + config.aimY, frontSurfaceZ(config)], vp);
-      return [(mark[0] + 1) * 50, (1 - mark[1]) * 50];
+      this.lastFlight = flight;
+      const screen = (point) => {
+        const [x, y] = project(point, vp);
+        return [(x + 1) * this.canvas.clientWidth / 2, (1 - y) * this.canvas.clientHeight / 2];
+      };
+      return {
+        mark: screen([config.aimX, PANE_CENTER_Y + config.aimY, frontSurfaceZ(config)]),
+        flight: flight && { start: screen(flight.start), end: screen(flight.end), target: screen(flight.target) }
+      };
     }
   };
 
@@ -4316,7 +5587,7 @@ void main() { outColor = texture(scene, uv); }`;
   };
 
   // src/projection.ts
-  function glassColor(mode, stress, hue, wall, light) {
+  function glassColor(mode, stress, hue, wall, light, cosine) {
     if (wall > 1.5) return "hsl(173 33% " + light * 36 + "%)";
     if (mode === 1) {
       const level = Math.max(0, Math.min(1, stress / 90));
@@ -4326,7 +5597,7 @@ void main() { outColor = texture(scene, uv); }`;
     }
     if (mode === 2) return wall ? "#4b7972" : "#203a3d";
     if (mode === 3) return "hsl(" + hue * 360 + " 38% " + light * 56 + "%)";
-    return wall ? "#6e998c" : "rgba(113,176,167," + (0.12 + 0.17 * light) + ")";
+    return wall ? "hsl(162 21% " + light * 52 + "%)" : "rgba(139,183,177," + (0.14 + 0.12 * light + 0.47 * (1 - cosine) ** 5) + ")";
   }
   var Projection = class extends SceneView {
     ctx;
@@ -4376,7 +5647,8 @@ void main() { outColor = texture(scene, uv); }`;
           const a = project2(x, y, z), b = project2(data[j], data[j + 1], data[j + 2]), c = project2(data[k], data[k + 1], data[k + 2]);
           if (Math.min(a[2], b[2], c[2]) <= 0.04) continue;
           const light = 0.66 + 0.34 * Math.max(0, -0.56 * nx + 0.64 * ny + 0.72 * nz);
-          const fill = glass ? glassColor(mode, data[i + 6], data[i + 7], data[i + 8], light) : "rgb(" + [6, 7, 8].map((channel) => Math.round(365 * light * data[i + channel])).join(" ") + ")";
+          const cosine = Math.min(1, Math.abs(nx * (eye[0] - x) + ny * (eye[1] - y) + nz * (eye[2] - z)) / Math.hypot(eye[0] - x, eye[1] - y, eye[2] - z));
+          const fill = glass ? glassColor(mode, data[i + 6], data[i + 7], data[i + 8], light, cosine) : "rgb(" + [6, 7, 8].map((channel) => Math.round(365 * light * data[i + channel])).join(" ") + ")";
           faces.push({ a, b, c, depth: (a[2] + b[2] + c[2]) / 3, fill });
         }
       };
@@ -4410,10 +5682,11 @@ void main() { outColor = texture(scene, uv); }`;
         ctx.fill();
       }
       const lines = frame.geometry.lines;
-      for (const style of [0, 1, 2]) {
+      for (const style of [0, 1, 2, 3]) {
         if (style === 0 && (mode === 0 || mode === 3)) continue;
-        ctx.strokeStyle = ["#61908480", "#82a99f", "#d7f4e2"][style];
-        ctx.lineWidth = style === 2 ? 1.35 : 0.75;
+        if (style === 3 && mode === 0) continue;
+        ctx.strokeStyle = ["#61908480", "#82a99f", mode === 0 ? "#c3e3d48a" : "#d7f4e2", "#d7f4e2"][style];
+        ctx.lineWidth = style >= 2 && mode !== 0 ? 1.35 : 0.75;
         ctx.beginPath();
         for (let i = 0; i < lines.length; i += 8) {
           if (lines[i + 3] !== style) continue;
@@ -4499,6 +5772,7 @@ void main() { outColor = texture(scene, uv); }`;
     const support = byId("cfg-support");
     const material = byId("cfg-material");
     const treatment = byId("cfg-treatment");
+    const filmFailure = byId("cfg-film-failure");
     const numbers = Array.from(form.querySelectorAll("input[type=number]"));
     const apply = byId("apply-config");
     const file = byId("config-file");
@@ -4512,14 +5786,13 @@ void main() { outColor = texture(scene, uv); }`;
       const laminated = material.value === "laminated";
       const tempered = material.value === "tempered" || laminated && treatment.value !== "none";
       byId("tempering-field").hidden = !tempered;
-      for (const id of ["film-field", "rear-field", "ply-field"]) byId(id).hidden = !laminated;
+      for (const id of ["film-field", "rear-field", "ply-field", "tear-field"]) byId(id).hidden = !laminated;
       form.querySelector('label[for="cfg-thickness"]').textContent = laminated ? "Передний лист" : "Толщина листа";
       for (const input of numbers) {
         input.disabled = impact && input.name === "loadN" || !impact && ["speed", "mass", "radius"].includes(input.name) || input.name === "surfaceCompression" && !tempered || ["filmThickness", "rearThickness"].includes(input.name) && !laminated;
       }
     }
-    function applyConfig(raw, action) {
-      const config = parseConfig(raw);
+    function sync(config) {
       revision++;
       current = config;
       for (const input of numbers) {
@@ -4531,32 +5804,40 @@ void main() { outColor = texture(scene, uv); }`;
       load.value = config.load;
       material.value = config.material;
       treatment.value = config.plyTreatment;
+      filmFailure.value = config.filmFailure;
       preset.value = Object.entries(PRESETS).find(([, candidate]) => Object.keys(DEFAULT).every((k) => config[k] === candidate[k]))?.[0] ?? "custom";
       loadFields();
       apply.disabled = true;
       byId("config-status").textContent = "Применены";
       message("config-error");
+    }
+    function applyConfig(raw, action) {
+      const config = parseConfig(raw);
+      sync(config);
       reset(config, action);
     }
     function changed(materialChanged = false) {
       revision++;
       loadFields();
-      const dirty = material.value !== current.material || treatment.value !== current.plyTreatment || support.value !== current.support || load.value !== current.load || numbers.some((input) => !input.disabled && input.value !== input.defaultValue);
+      const dirty = material.value !== current.material || treatment.value !== current.plyTreatment || filmFailure.value !== current.filmFailure || support.value !== current.support || load.value !== current.load || numbers.some((input) => !input.disabled && input.value !== input.defaultValue);
       apply.disabled = !dirty;
       byId("config-status").textContent = !dirty ? "Применены" : material.value === current.material ? "Есть изменения" : "Следующий опыт · " + MATERIALS[material.value];
       message("config-error");
       onEdit(materialChanged);
     }
-    function applyDraft(action) {
-      const draft = { ...current, load: load.value, support: support.value, material: material.value, plyTreatment: treatment.value };
+    function readDraft() {
+      const draft = { ...current, load: load.value, support: support.value, material: material.value, plyTreatment: treatment.value, filmFailure: filmFailure.value };
       for (const input of numbers) {
         const key = input.name;
         if (!input.disabled && input.value !== input.defaultValue) {
           draft[key] = input.valueAsNumber / (displayScale[key] ?? 1);
         }
       }
+      return draft;
+    }
+    function applyDraft(action) {
       try {
-        applyConfig(draft, action);
+        applyConfig(readDraft(), action);
       } catch (error) {
         message("config-error", errorText(error));
         if (action) byId("config-error").scrollIntoView({ block: "nearest" });
@@ -4570,7 +5851,10 @@ void main() { outColor = texture(scene, uv); }`;
       event.preventDefault();
       applyDraft();
     });
-    preset.onchange = () => applyConfig(PRESETS[preset.value]);
+    function selectPreset(name) {
+      if (Object.hasOwn(PRESETS, name)) applyConfig(PRESETS[name]);
+    }
+    preset.onchange = () => selectPreset(preset.value);
     byId("save-config").onclick = () => downloadJSON("glass-config.json", current);
     byId("load-config").onclick = () => file.click();
     file.onchange = async () => {
@@ -4599,9 +5883,9 @@ void main() { outColor = texture(scene, uv); }`;
       byId("cfg-aim-x").value = String(aimX * 1e3);
       byId("cfg-aim-y").value = String(aimY * 1e3);
       changed();
-      byId("pick-status").textContent = "Следующая точка выбрана для нового опыта.";
+      byId("pick-status").textContent = "Выбрана следующая точка нагрузки.";
     }
-    return { pick, applyDraft, get pending() {
+    return { pick, applyDraft, selectPreset, sync, draft: () => parseConfig(readDraft()), get pending() {
       return !apply.disabled;
     }, initialize: () => applyConfig(DEFAULT) };
   }
@@ -4704,6 +5988,20 @@ void main() { outColor = texture(scene, uv); }`;
     ctx.setLineDash([]);
   }
 
+  // src/flight.ts
+  function flightPath(config, surface = frontSurfaceZ(config)) {
+    const at = (z) => [config.aimX, PANE_CENTER_Y + config.aimY, z];
+    const start = sphereLaunchZ(config), plane = surface ?? frontSurfaceZ(config);
+    const contactCenter = Math.min(start, plane + config.radius);
+    return {
+      start: at(start),
+      target: at(plane),
+      end: at(surface === null ? plane - APPROACH : contactCenter),
+      seconds: Math.max(0, start - contactCenter) / config.speed,
+      opening: surface === null
+    };
+  }
+
   // src/scene.ts
   var phases = {
     loading: "Подготовка образца",
@@ -4712,6 +6010,7 @@ void main() { outColor = texture(scene, uv); }`;
     pausing: "Пауза после текущего расчёта",
     stepping: "Выполняется шаг",
     paused: "Пауза",
+    resetting: "Сброс состояния",
     ended: "Опыт завершён",
     error: "Ошибка расчёта"
   };
@@ -4751,7 +6050,12 @@ void main() { outColor = texture(scene, uv); }`;
     ["interlayerOpening", "interlayerOpening_m"],
     ["filmKinetic", "filmKinetic_J"],
     ["filmDeflection", "filmDeflection_m"],
-    ["rearDeflection", "rearDeflection_m"]
+    ["rearDeflection", "rearDeflection_m"],
+    ["sphereZ", "sphereZ_m"],
+    ["sphereVz", "sphereVz_m_s"],
+    ["aimX", "aimX_m"],
+    ["aimY", "aimY_m"],
+    ["filmTears", "tornFilmEdges"]
   ];
   function traceChart(history2, kind, material) {
     const line = (name, key, scale2 = 1) => ({
@@ -4795,6 +6099,7 @@ void main() { outColor = texture(scene, uv); }`;
     phase = "loading";
     busy = false;
     view = 0;
+    flight;
     raf;
     lastTime = 0;
     constructor() {
@@ -4804,6 +6109,7 @@ void main() { outColor = texture(scene, uv); }`;
           else this.pause();
         }
         this.updateTransport();
+        this.updatePreview();
       });
       this.setAim = (x, y, stageOnly) => this.form.pick(x, y, stageOnly || this.phase !== "ready");
       try {
@@ -4825,14 +6131,20 @@ void main() { outColor = texture(scene, uv); }`;
       byId("run").onclick = () => this.phase === "running" ? this.pause() : this.start("run");
       byId("step").onclick = () => this.start("step");
       byId("reset").onclick = () => this.form.pending ? this.form.applyDraft() : this.reset(this.config);
+      byId("reset-sphere").onclick = () => this.resetPart("sphere");
+      byId("reset-glass").onclick = () => this.resetPart("glass");
+      byId("show-preview").onchange = () => this.updatePreview();
       this.speed.onchange = () => {
         this.clock.reset();
         this.lastTime = performance.now();
       };
       byId("trace-kind").onchange = () => this.drawTrace();
       byId("export-csv").onclick = () => {
-        const rows = [csvColumns.map(([, label]) => label).join(",")];
-        for (const sample of this.history) rows.push(csvColumns.map(([key]) => sample[key]).join(","));
+        const rows = [[...csvColumns.map(([, label]) => label), "event"].join(",")];
+        for (const sample of this.history) {
+          const values = csvColumns.map(([key]) => sample[key]);
+          rows.push([...values, sample.reset ? "reset-" + sample.reset : ""].join(","));
+        }
         download("glass-telemetry.csv", rows.join("\r\n") + "\r\n", "text/csv;charset=utf-8");
       };
       new ResizeObserver(() => this.drawTrace()).observe(byId("trace-chart"));
@@ -4858,6 +6170,7 @@ void main() { outColor = texture(scene, uv); }`;
       this.viewport = void 0;
       byId("renderer-label").textContent = "Недоступен";
       byId("aim-marker").hidden = true;
+      byId("flight-guide").hidden = true;
       message("renderer-error", reason);
     }
     setPhase(phase) {
@@ -4865,31 +6178,82 @@ void main() { outColor = texture(scene, uv); }`;
       byId("scene-status").textContent = phases[phase];
       byId("phase-dot").dataset.phase = phase;
       this.updateTransport();
+      this.updatePreview();
+    }
+    updatePreview() {
+      this.flight = void 0;
+      const pending = this.form.pending;
+      let next;
+      try {
+        next = pending ? this.form.draft() : this.config;
+      } catch {
+      }
+      byId("preview-control").hidden = next?.load !== "impact";
+      const eligible = this.phase !== "resetting" && this.phase !== "error" && this.frame && (pending || this.frame.sphereReady && (this.phase === "ready" || this.phase === "paused"));
+      if (next?.load === "impact" && eligible && byId("show-preview").checked) {
+        this.flight = flightPath(next, pending ? void 0 : this.frame.contactSurface);
+        const reference = pending && this.canReaim(next) ? "К плоскости образца" : this.flight.opening ? "Проём на линии броска" : (!pending && this.frame.history.at(-1).deflection > 0 ? "До текущей поверхности ≈ " : "До касания ") + fixed(this.flight.seconds * 1e3, 1) + " мс";
+        message("flight-info", "Следующий бросок · X " + fixed(next.aimX * 1e3, 1) + " мм, Y " + fixed(next.aimY * 1e3, 1) + " мм · " + reference);
+      } else {
+        message("flight-info");
+        byId("flight-guide").hidden = true;
+      }
+    }
+    canReaim(config) {
+      return !!this.frame?.sphereReady && this.history.at(-1).tick > 0 && Object.keys(DEFAULT).every((k) => k === "aimX" || k === "aimY" || config[k] === this.config[k]);
+    }
+    repeatConfig() {
+      if (!this.form.pending || !this.frame?.sphereReady) return;
+      try {
+        const config = this.form.draft();
+        if (this.canReaim(config)) return config;
+      } catch {
+      }
     }
     updateTransport() {
       const phase = this.phase, pending = this.form.pending;
       const ready = phase === "ready" || phase === "paused" || pending && (phase === "ended" || phase === "error");
       const step = byId("step");
       step.disabled = !ready;
-      step.title = pending ? "Первый шаг нового опыта с выбранными параметрами" : "Один шаг физики (4,167 мс)";
+      const repeat = this.repeatConfig();
+      step.title = pending && !repeat ? "Первый шаг нового опыта с выбранными параметрами" : "Один шаг физики (4,167 мс)";
       byId("run").disabled = !ready && phase !== "running";
-      byId("run-text").textContent = phase === "running" ? "Пауза" : pending ? "Запустить новый опыт" : phase === "paused" ? "Продолжить" : "Запустить";
+      byId("run-text").textContent = phase === "running" ? "Пауза" : repeat ? "Повторить удар" : pending ? "Запустить новый опыт" : phase === "paused" ? "Продолжить" : "Запустить";
       byId("run-icon").textContent = phase === "running" ? "Ⅱ" : "▶";
+      const canReset = !!this.frame && phase !== "resetting" && phase !== "error";
+      byId("reset-glass").disabled = !canReset;
+      byId("reset-sphere").disabled = !canReset || this.config.load !== "impact";
     }
     start(action) {
-      if (this.form.pending) {
+      const repeat = this.repeatConfig();
+      if (this.form.pending && !repeat) {
         this.form.applyDraft(action);
         return;
       }
       if (this.phase !== "ready" && this.phase !== "paused") return;
+      const aim = repeat && [repeat.aimX, repeat.aimY];
+      if (repeat) {
+        this.config = repeat;
+        this.form.sync(repeat);
+        byId("pick-status").textContent = "Точка нагрузки · X " + fixed(repeat.aimX * 1e3, 2) + " мм, Y " + fixed(repeat.aimY * 1e3, 2) + " мм";
+      }
+      byId("reset-status").textContent = "";
       if (action === "step") {
         this.setPhase("stepping");
-        this.advance(1);
+        this.advance(1, aim);
       } else {
         this.clock.reset();
         this.lastTime = performance.now();
         this.setPhase("running");
+        if (aim) this.advance(1, aim);
       }
+    }
+    resetPart(part) {
+      if (!this.worker || !this.frame || this.phase === "resetting") return;
+      this.clock.reset();
+      this.busy = true;
+      this.setPhase("resetting");
+      this.worker.postMessage({ kind: "reset", part });
     }
     reset(config, action) {
       this.worker?.terminate();
@@ -4902,11 +6266,14 @@ void main() { outColor = texture(scene, uv); }`;
       this.busy = true;
       this.setPhase("loading");
       message("simulation-error");
+      byId("reset-status").textContent = "";
+      byId("reset-sphere").hidden = config.load !== "impact";
+      byId("sphere-stat").hidden = config.load !== "impact";
       byId("aim-marker").hidden = true;
       byId("export-csv").disabled = true;
       byId("scene-dimensions").textContent = [config.width, config.height, specimenThickness(config)].map((n) => Number((n * 1e3).toPrecision(10))).join(" × ") + " мм";
       const mm = (m) => String(Number((m * 1e3).toFixed(4))).replace(".", ",");
-      const description = config.material === "laminated" ? mm(config.thickness) + " мм + PVB " + mm(config.filmThickness) + " мм + " + mm(config.rearThickness) + " мм · сплошная плёнка" : config.material === "tempered" ? "поверхностное сжатие " + fixed(config.surfaceCompression / 1e6, 1) + " МПа" : "одиночный лист";
+      const description = config.material === "laminated" ? mm(config.thickness) + " мм + PVB " + mm(config.filmThickness) + " мм + " + mm(config.rearThickness) + " мм · " + (config.filmFailure === "tearable" ? "разрываемая плёнка" : "сплошная плёнка") : config.material === "tempered" ? "поверхностное сжатие " + fixed(config.surfaceCompression / 1e6, 1) + " МПа" : "одиночный лист";
       byId("sample-description").textContent = MATERIALS[config.material] + " · " + description;
       byId("pick-status").textContent = "Точка нагрузки · X " + mm(config.aimX) + " мм, Y " + mm(config.aimY) + " мм";
       byId("layer-control").hidden = config.material !== "laminated";
@@ -4927,11 +6294,15 @@ void main() { outColor = texture(scene, uv); }`;
             this.fail(data.message);
             return;
           }
-          this.busy = false;
           this.frame = data;
           this.updateLayer();
           this.history.push(...data.history);
-          if (this.history.at(-1).tick >= EXPERIMENT_TICKS) this.setPhase("ended");
+          const last = this.history.at(-1);
+          this.busy = this.phase === "resetting" && !last.reset;
+          if (last.reset) {
+            byId("reset-status").textContent = last.reset === "sphere" ? "Сфера на старте" : "Установлено целое стекло";
+            this.setPhase(last.tick === 0 ? "ready" : "paused");
+          } else if (!this.busy && last.tick >= data.endTick) this.setPhase("ended");
           else if (this.phase === "loading") {
             this.setPhase("ready");
             if (action && !this.form.pending && !document.hidden && !byId("workspace-scene").hidden) this.start(action);
@@ -4962,9 +6333,9 @@ void main() { outColor = texture(scene, uv); }`;
       this.setPhase("error");
       message("simulation-error", reason);
     }
-    advance(count) {
+    advance(count, aim) {
       this.busy = true;
-      this.worker.postMessage({ kind: "advance", count });
+      this.worker.postMessage({ kind: "advance", count, aim });
     }
     pause() {
       if (this.phase !== "running") return;
@@ -4981,24 +6352,45 @@ void main() { outColor = texture(scene, uv); }`;
         this.raf = requestAnimationFrame(this.animate);
       }
     }
+    openPreset(name) {
+      this.form.selectPreset(name);
+    }
     animate = (time) => {
       if (this.viewport && this.visibleFrame) {
         try {
-          const mark = this.viewport.draw(this.config, this.visibleFrame, this.view);
-          if (mark) {
+          const overlay = this.viewport.draw(this.config, this.visibleFrame, this.view, this.flight);
+          if (overlay) {
+            const place = (id, [x, y]) => {
+              const el = byId(id);
+              el.style.left = x + "px";
+              el.style.top = y + "px";
+            };
             const marker = byId("aim-marker");
-            marker.style.left = mark[0] + "%";
-            marker.style.top = mark[1] + "%";
-            marker.hidden = false;
+            place("aim-marker", overlay.mark);
+            marker.hidden = !!overlay.flight;
+            const guide = byId("flight-guide");
+            guide.hidden = !overlay.flight;
+            if (overlay.flight) {
+              const { start, end, target } = overlay.flight;
+              place("flight-start", start);
+              place("flight-line", start);
+              place("flight-target", target);
+              const dx = end[0] - start[0], dy = end[1] - start[1];
+              const line = byId("flight-line");
+              line.style.width = Math.hypot(dx, dy) + "px";
+              line.style.transform = "rotate(" + Math.atan2(dy, dx) + "rad)";
+              guide.dataset.axial = String(Math.hypot(dx, dy) < 9);
+              guide.dataset.opening = String(this.flight.opening);
+            }
           }
         } catch (error) {
           this.graphicsError(errorText(error));
         }
       }
-      if (this.phase === "running" && !this.busy) {
+      if (this.phase === "running" && !this.busy && this.frame) {
         const count = this.clock.take((time - this.lastTime) / 1e3, Number(this.speed.value), 4);
         this.lastTime = time;
-        if (count) this.advance(Math.min(count, EXPERIMENT_TICKS - this.history.at(-1).tick));
+        if (count) this.advance(Math.min(count, this.frame.endTick - this.history.at(-1).tick));
       }
       this.raf = requestAnimationFrame(this.animate);
     };
@@ -5016,6 +6408,7 @@ void main() { outColor = texture(scene, uv); }`;
       byId("stat-mass").replaceChildren(sample ? fixed(sample.mass, 3) : "—", element("small", " кг"));
       byId("stat-stress").replaceChildren(sample ? fixed(sample.peakStress / 1e6, 2) : "—", element("small", " МПа"));
       byId("detail-mesh").textContent = sample ? sample.faces + " / " + sample.nodes : "—";
+      byId("detail-sphere").textContent = sample ? fixed(sample.sphereZ * 1e3, 2) + " мм / " + fixed(sample.sphereVz, 2) + " м/с" : "—";
       byId("detail-step").textContent = sample?.minimumStep ? fixed(sample.minimumStep * 1e6, 3) + " мкс" : "—";
       const first = this.frame?.firstBreak, cpu = this.frame?.cpuPerFrame;
       byId("detail-first").textContent = first !== void 0 ? fixed(first * 1e3, 3) + " мс" : "—";
@@ -5025,6 +6418,7 @@ void main() { outColor = texture(scene, uv); }`;
       byId("detail-released").textContent = sample ? fixed(sample.releasedEnergy, 3) + " Дж" : "—";
       byId("detail-plies").textContent = sample ? sample.frontBroken + " / " + sample.rearBroken : "—";
       byId("detail-retained").textContent = sample ? String(sample.retained) : "—";
+      byId("detail-tears").textContent = sample ? String(sample.filmTears) : "—";
       byId("detail-dissipation").textContent = sample ? fixed(sample.interlayerDissipation, 4) + " Дж" : "—";
       this.drawTrace();
     }
@@ -5355,6 +6749,7 @@ void main() { outColor = texture(scene, uv); }`;
     byId(validation ? "nav-scene" : "nav-validation").removeAttribute("aria-current");
     scene.setVisible(!validation);
     if (validation) lab.open(caseId);
+    else if (workspace === "scene" && caseId) scene.openPreset(caseId);
   }
   byId("nav-validation").onclick = () => {
     location.hash = "validation";
