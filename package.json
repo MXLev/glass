@@ -1,0 +1,19 @@
+{
+  "name": "glass-fracture-lab",
+  "version": "0.2.3",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "start": "node scripts/serve.mjs",
+    "build": "node scripts/build.mjs",
+    "predeploy": "npm run typecheck && npm test && npm run build",
+    "deploy": "node scripts/deploy.mjs",
+    "test:browser": "npm run build && node --test tests/browser.test.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/solver.test.mjs",
+    "validate": "node scripts/run-lab.mjs validate",
+    "bench": "node scripts/run-lab.mjs benchmark"
+  },
+  "devDependencies": { "esbuild": "0.28.2", "playwright": "1.62.1", "typescript": "6.0.3" }
+}

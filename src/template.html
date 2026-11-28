@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <link rel="icon" href="data:,">
+  <title>GLASS · Лаборатория разрушения</title>
+  <!-- STYLES -->
+</head>
+<body>
+  <header class="topbar">
+    <div class="identity"><span class="mark" aria-hidden="true"><i></i><i></i></span><strong>GLASS</strong><span class="identity-sub">Лаборатория разрушения</span></div>
+    <nav class="topnav" aria-label="Рабочие пространства">
+      <button id="nav-scene" type="button" aria-current="page">Симуляция</button>
+      <button id="nav-validation" type="button">Validation Lab</button>
+    </nav>
+    <div class="runtime"><span class="live-dot"></span> Локальный расчёт <span class="version">v0.2.3</span></div>
+  </header>
+  <main class="workspaces">
+    <section id="workspace-scene" aria-labelledby="scene-title">
+      <div class="workspace-heading">
+        <div><h1 id="scene-title">Испытательный стенд</h1><p><span id="sample-description">Отожжённое стекло</span> <a class="material-comparison" href="#validation/same-impact">Сравнить материалы</a></p></div>
+        <label class="preset">Сценарий <select id="preset">
+          <option value="center">Удар вблизи центра</option><option value="side">Удар у края</option><option value="elastic">Плавное нагружение</option><option value="tempered">Удар по закалённому стеклу</option><option value="laminated">Удар по триплексу</option><option value="custom" disabled>Своя конфигурация</option>
+          <option value="tearable">Разрыв плёнки триплекса</option>
+          <option value="temperedSide">Закалённое с боковыми опорами</option>
+        </select></label>
+      </div>
+
+      <div class="workspace-grid">
+        <div class="scene-column">
+          <section class="panel scene-panel" aria-label="Трёхмерная сцена">
+            <div class="panel-head scene-head">
+              <h2>Сцена <span class="renderer-label" id="renderer-label">WebGL2</span></h2>
+              <div class="segments" id="view-modes" aria-label="Визуализация">
+                <button type="button" data-view="0" aria-pressed="true">Стекло</button>
+                <button type="button" data-view="1" aria-pressed="false">Напряжение</button>
+                <button type="button" data-view="2" aria-pressed="false">Сетка</button>
+                <button type="button" data-view="3" aria-pressed="false">Фрагменты</button>
+              </div>
+            </div>
+            <div class="scene-view">
+              <canvas id="viewport" aria-label="Трёхмерный испытательный стенд. Нажатие на пластину выбирает точку нагрузки, перетаскивание поворачивает камеру. Координаты также вводятся в параметрах." tabindex="0"></canvas>
+              <div class="view-top"><span class="scene-tag"><i id="phase-dot"></i><span id="scene-status" aria-live="polite">Готов к запуску</span></span><span id="scene-dimensions" class="scene-tag mono"></span></div>
+              <span id="aim-marker" class="reticle" aria-hidden="true" hidden></span>
+              <div id="flight-guide" aria-hidden="true" hidden>
+                <i id="flight-line"></i><i id="flight-start"></i><i id="flight-target"></i>
+              </div>
+              <div id="renderer-error" class="scene-error" role="alert" hidden></div>
+              <div class="view-bottom">
+                <div class="camera-control">
+                  <button type="button" id="camera-orbit" title="Вернуть исходную орбитальную камеру">Орбита</button>
+                  <button type="button" id="camera-front" title="Направить камеру перпендикулярно стеклу">Спереди</button>
+                </div>
+                <div id="stress-guide" class="heat-key" hidden><span>0</span><i></i><span>90+ МПа</span></div>
+                <span id="view-help">Нажатие — точка нагрузки · Перетаскивание — поворот</span>
+              </div>
+            </div>
+            <div class="specimen-controls">
+              <output id="pick-status" aria-live="polite"></output>
+              <label id="preview-control"><input type="checkbox" id="show-preview" checked> Траектория броска</label>
+              <label id="layer-control" hidden>Показать <select id="layer-view"><option value="all">Всю сборку</option><option value="front">Передний лист</option><option value="film">Плёнку PVB</option><option value="rear">Задний лист</option></select></label>
+              <output id="flight-info" aria-live="polite" hidden></output>
+            </div>
+            <div class="transport">
+              <button id="run" class="primary transport-run" type="button"><span id="run-icon" aria-hidden="true">▶</span><span id="run-text">Запустить</span></button>
+              <button id="step" type="button" title="Один шаг физики (4,167 мс)"><span aria-hidden="true">▸│</span> Шаг</button>
+              <span class="separator"></span>
+              <label class="speed-label">Скорость <select id="playback-speed">
+                <option value="1">1×</option><option value=".5">½×</option><option value=".25" selected>¼×</option><option value=".1">¹⁄₁₀×</option><option value=".025">¹⁄₄₀×</option>
+              </select></label>
+              <output id="sim-time" class="elapsed mono">0,000 с</output>
+            </div>
+            <div class="reset-controls" role="group" aria-label="Сброс опыта">
+              <button id="reset-sphere" type="button" title="Вернуть сферу на старт для повторного удара по тому же стеклу">Вернуть сферу</button>
+              <button id="reset-glass" type="button" title="Установить целый образец того же материала">Восстановить стекло</button>
+              <button id="reset" type="button" title="Начать с нулевого времени с выбранными параметрами">Сбросить всё</button>
+              <output id="reset-status" aria-live="polite"></output>
+            </div>
+            <div id="simulation-error" class="lab-error" role="alert" hidden></div>
+          </section>
+
+          <section class="readouts panel" aria-label="Показания эксперимента">
+            <div><span>Разорвано рёбер</span><output id="stat-cracks">0</output></div>
+            <div><span>Свободных фрагментов</span><output id="stat-fragments">0</output></div>
+            <div><span>Пик изгибного напряжения</span><output id="stat-stress">—</output></div>
+            <div><span>Масса образца</span><output id="stat-mass">—</output></div>
+          </section>
+
+          <div class="analysis-grid">
+            <section class="panel telemetry" aria-labelledby="telemetry-title">
+              <div class="panel-head"><h2 id="telemetry-title">История эксперимента</h2><select id="trace-kind" aria-label="Величина для графика">
+                <option value="force">Усилие</option><option value="stress">Напряжение</option><option value="energy">Энергия</option><option value="fragments">Фрагменты</option>
+                <option id="trace-material" value="material" hidden>Энергия материала</option>
+              </select></div>
+              <div class="telemetry-plot"><canvas id="trace-chart" role="img" aria-label="График истории эксперимента"></canvas></div>
+              <div class="plot-key" id="trace-key"></div>
+            </section>
+            <section class="panel details-panel" aria-labelledby="diagnostics-title">
+              <div class="panel-head"><h2 id="diagnostics-title">Диагностика</h2><button id="export-csv" type="button" title="Скачать измерения эксперимента">CSV ↓</button></div>
+              <dl class="facts">
+                <div><dt>Элементы / узлы</dt><dd id="detail-mesh">—</dd></div>
+                <div id="sphere-stat"><dt>Сфера · Z / скорость Z</dt><dd id="detail-sphere">—</dd></div>
+                <div><dt>Подшаг, минимум</dt><dd id="detail-step">—</dd></div>
+                <div><dt>Первый разрыв</dt><dd id="detail-first">—</dd></div>
+                <div><dt>Длина трещин</dt><dd id="detail-length">—</dd></div>
+                <div><dt>CPU на физ. кадр</dt><dd id="detail-cpu">—</dd></div>
+                <div class="tempered-stat" hidden><dt>Запас закалки</dt><dd id="detail-residual">—</dd></div>
+                <div class="tempered-stat" hidden><dt>Высвобождено</dt><dd id="detail-released">—</dd></div>
+                <div class="film-stat" hidden><dt>Разрывы спереди / сзади</dt><dd id="detail-plies">—</dd></div>
+                <div class="film-stat" hidden><dt>Из них рост отожжённых трещин</dt><dd id="detail-growth">—</dd></div>
+                <div class="film-stat" hidden><dt>Части на плёнке</dt><dd id="detail-retained">—</dd></div>
+                <div class="film-stat" hidden><dt>Разрывы плёнки</dt><dd id="detail-tears">—</dd></div>
+                <div class="film-stat" hidden><dt>Диссипация PVB</dt><dd id="detail-dissipation">—</dd></div>
+              </dl>
+            </section>
+          </div>
+        </div>
+
+        <aside class="panel parameter-panel">
+          <div class="panel-head"><h2>Параметры</h2><span id="config-status" class="small-note" aria-live="polite">Применены</span></div>
+          <form id="experiment-form">
+            <fieldset class="fieldset">
+              <legend>Образец</legend>
+              <div class="form-row"><label for="cfg-material">Материал</label><select id="cfg-material" name="material"><option value="annealed">Отожжённое</option><option value="tempered">Закалённое</option><option value="laminated">Триплекс</option></select></div>
+              <div class="input-pair">
+                <label for="cfg-width">Ширина <span class="input-unit"><input id="cfg-width" name="width" type="number" min="450" max="1400" step="1" required><span>мм</span></span></label>
+                <label for="cfg-height">Высота <span class="input-unit"><input id="cfg-height" name="height" type="number" min="350" max="820" step="1" required><span>мм</span></span></label>
+              </div>
+              <div class="form-row"><label for="cfg-thickness">Толщина листа</label><span class="input-unit"><input id="cfg-thickness" name="thickness" type="number" min="3" max="12" step=".1" required><span>мм</span></span></div>
+              <div class="form-row" id="rear-field" hidden><label for="cfg-rear">Задний лист</label><span class="input-unit"><input id="cfg-rear" name="rearThickness" type="number" min="3" max="12" step=".1"><span>мм</span></span></div>
+              <div class="form-row" id="ply-field" hidden><label for="cfg-treatment">Закалка листов</label><select id="cfg-treatment"><option value="none">Оба отожжённые</option><option value="front">Передний</option><option value="rear">Задний</option><option value="both">Оба закалённые</option></select></div>
+              <div class="form-row" id="tempering-field" hidden><label for="cfg-compression">Сжатие поверхности</label><span class="input-unit"><input id="cfg-compression" name="surfaceCompression" type="number" min="30" max="150" step="1"><span>МПа</span></span></div>
+              <div class="form-row" id="film-field" hidden><label for="cfg-film">Толщина PVB</label><span class="input-unit"><input id="cfg-film" name="filmThickness" type="number" min=".38" max="2.28" step=".01"><span>мм</span></span></div>
+              <div class="form-row" id="tear-field" hidden><label for="cfg-film-failure">Разрыв плёнки PVB</label><select id="cfg-film-failure"><option value="continuous">Отключён</option><option value="tearable">При растяжении 270%</option></select></div>
+              <div class="form-row"><label for="cfg-support">Опоры</label><select id="cfg-support" name="support"><option value="all">По периметру</option><option value="sides">По бокам</option></select></div>
+            </fieldset>
+            <fieldset class="fieldset">
+              <legend>Воздействие</legend>
+              <div class="form-row"><label for="cfg-load">Тип нагрузки</label><select id="cfg-load" name="load"><option value="impact">Удар сферой</option><option value="ramp">Плавная сила</option></select></div>
+              <div id="impact-inputs">
+                <div class="form-row"><label for="cfg-speed">Скорость удара</label><span class="input-unit"><input id="cfg-speed" name="speed" type="number" min=".15" max="12" step=".01" required><span>м/с</span></span></div>
+                <div class="input-pair">
+                  <label for="cfg-mass">Масса сферы <span class="input-unit"><input id="cfg-mass" name="mass" type="number" min=".04" max="1.2" step=".01" required><span>кг</span></span></label>
+                  <label for="cfg-radius">Радиус <span class="input-unit"><input id="cfg-radius" name="radius" type="number" min="12" max="65" step="1" required><span>мм</span></span></label>
+                </div>
+              </div>
+              <div class="form-row" id="ramp-inputs" hidden><label for="cfg-load-n">Сила</label><span class="input-unit"><input id="cfg-load-n" name="loadN" type="number" min="1" max="2500" step="1" required><span>Н</span></span></div>
+              <div class="input-pair aim-form">
+                <label for="cfg-aim-x">Точка X <span class="input-unit"><input id="cfg-aim-x" name="aimX" type="number" min="-700" max="700" step="any" required><span>мм</span></span></label>
+                <label for="cfg-aim-y">Точка Y <span class="input-unit"><input id="cfg-aim-y" name="aimY" type="number" min="-410" max="410" step="any" required><span>мм</span></span></label>
+              </div>
+            </fieldset>
+            <details class="advanced">
+              <summary>Материал и сетка</summary>
+              <div class="advanced-fields">
+                <div class="form-row"><label for="cfg-density">Плотность</label><span class="input-unit"><input id="cfg-density" name="density" type="number" min="2200" max="2800" step="1" required><span>кг/м³</span></span></div>
+                <div class="form-row"><label for="cfg-young">Модуль Юнга</label><span class="input-unit"><input id="cfg-young" name="young" type="number" min="55" max="85" step=".1" required><span>ГПа</span></span></div>
+                <div class="form-row"><label for="cfg-poisson">Коэф. Пуассона</label><span class="input-unit"><input id="cfg-poisson" name="poisson" type="number" min=".15" max=".3" step=".01" required></span></div>
+                <div class="form-row"><label for="cfg-toughness">Трещиностойкость</label><span class="input-unit"><input id="cfg-toughness" name="toughness" type="number" min=".45" max="1.2" step=".01" required><span>МПа√м</span></span></div>
+                <div class="form-row"><label for="cfg-flaw">Размер дефекта</label><span class="input-unit"><input id="cfg-flaw" name="flaw" type="number" min="5" max="350" step="1" required><span>мкм</span></span></div>
+                <div class="form-row"><label for="cfg-columns">Шагов по ширине</label><span class="input-unit"><input id="cfg-columns" name="columns" type="number" min="10" max="30" step="1" required></span></div>
+                <div class="form-row"><label for="cfg-seed">Seed</label><span class="input-unit"><input id="cfg-seed" name="seed" type="number" min="0" max="4294967295" step="1" required></span></div>
+              </div>
+            </details>
+            <div class="form-actions"><div id="config-error" class="error-text" role="alert" hidden></div><button type="submit" id="apply-config" disabled>Применить и сбросить</button></div>
+          </form>
+          <div class="file-actions"><button id="save-config" type="button">JSON ↓</button><button id="load-config" type="button">Загрузить JSON</button><input id="config-file" type="file" accept=".json,application/json" hidden></div>
+        </aside>
+      </div>
+    </section>
+
+    <section id="workspace-validation" aria-labelledby="validation-title" hidden>
+      <div class="workspace-heading validation-heading">
+        <div><h1 id="validation-title">Validation Lab</h1><p>Контрольные задачи, численные допуски и производительность решателя</p></div>
+        <div class="heading-actions"><button type="button" id="validation-export" disabled>Отчёт JSON ↓</button><button type="button" id="run-validation" class="primary">▶ Запустить все</button></div>
+      </div>
+      <div class="validation-nav">
+        <div class="segments" id="lab-tabs" aria-label="Режим Validation Lab">
+          <button type="button" id="show-checks" aria-pressed="true">Проверки</button><button type="button" id="show-bench" aria-pressed="false">Бенчмарк CPU</button>
+        </div>
+        <p id="validation-progress" role="status">Проверки ещё не запускались</p>
+      </div>
+      <div id="lab-error" role="alert" class="error-text lab-error" hidden></div>
+      <div class="validation-grid" id="lab-checks">
+        <aside class="panel case-panel"><div class="panel-head"><h2>Сценарии</h2><span id="case-count" class="small-note"></span></div><div id="cases" class="case-list"></div></aside>
+        <section class="panel result-panel" id="case-detail" aria-label="Измерения выбранного сценария"></section>
+      </div>
+      <div class="benchmark-grid" id="lab-bench" hidden>
+        <section class="panel bench-table">
+          <div class="panel-head"><h2>Протокол измерений</h2><button type="button" id="run-benchmark" class="primary">▶ Запустить бенчмарк</button></div>
+          <label class="bench-material">Материал <select id="bench-material"><option value="annealed">Отожжённое стекло</option><option value="tempered">Закалённое стекло</option><option value="laminated">Триплекс</option></select></label>
+          <p id="bench-protocol" class="protocol"></p>
+          <div id="bench-results"></div>
+        </section>
+        <section class="panel bench-plot">
+          <div class="panel-head"><h2>Масштабирование сетки</h2></div>
+          <div class="bench-chart"><canvas id="bench-chart" role="img" aria-label="График времени расчёта в зависимости от размера сетки"></canvas></div>
+          <div class="plot-key" id="bench-key"></div>
+        </section>
+      </div>
+    </section>
+    <footer class="page-foot"><span>GLASS / Лаборатория разрушения</span><span>СИ · Физический кадр 1/240 с</span></footer>
+  </main>
+  <!-- BUNDLE -->
+</body>
+</html>
