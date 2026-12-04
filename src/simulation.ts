@@ -660,14 +660,16 @@ export class Simulation {
       kinetic += kineticRigid(body);
       gravity += STANDARD_GRAVITY * body.mass * (body.position[1] - DECK_Y);
     }
-    for (const [i, m] of this.topology.nodeMass.entries()) {
+    for (let i = 0; i < this.topology.nodeMass.length; i++) {
+      const m = this.topology.nodeMass[i];
       if (this.bodyByFace[this.topology.nodeFace[i]]) continue;
       mass += m;
       kinetic += 0.5 * m * this.vz[i] ** 2;
       deflection = Math.max(deflection, Math.abs(this.rail.z(i, this.z[i])));
       if (this.mesh.ply && this.topology.nodeFace[i] >= this.mesh.ply.faces) rearDeflection = Math.max(rearDeflection, Math.abs(this.z[i]));
     }
-    for (const [i, m] of this.mesh.cornerMass.entries()) {
+    for (let i = 0; i < this.mesh.cornerMass.length; i++) {
+      const m = this.mesh.cornerMass[i];
       if (this.bodyByFace[Math.floor(i / 3)]) continue;
       gravity += STANDARD_GRAVITY * m * (this.mesh.points[this.mesh.cornerVertex[i]].y + PANE_CENTER_Y - DECK_Y);
     }

@@ -3,13 +3,14 @@ import type { Mesh, Topology } from "./mesh.ts";
 import type { Vec3 } from "./math.ts";
 
 interface Rail { axis: 0 | 1; origin: number }
-interface Pivot extends Rail { radius: number; span: number; sin: number; cos: number }
+interface Pivot extends Rail { node: number; radius: number; span: number; sin: number; cos: number }
 
 // A piece carried by one straight rail can rotate about that rail. The plate's
 // transverse coordinate becomes arc length. An affine tilt is then an exact
 // finite rigid rotation, while differences in slope still load the internal hinges.
 export class RailMotion {
   private readonly pivots = new Map<number, Pivot>();
+  private ordered: Pivot[] = [];
   get active(): boolean { return this.pivots.size > 0; }
 
   static bind(mesh: Mesh, top: Topology, u: Float64Array, v: Float64Array, previous: RailMotion, old: Topology): RailMotion {
@@ -31,19 +32,20 @@ export class RailMotion {
       const p = mesh.points[mesh.cornerVertex[corner]], span = (rail.axis === 0 ? p.x : p.y) - rail.origin;
       if (!span) continue;
       const inherited = previous.pivots.get(old.cornerNode[corner]);
-      if (inherited) { motion.pivots.set(node, { ...inherited }); continue; }
+      if (inherited) { motion.pivots.set(node, { ...inherited, node }); continue; }
       const radius = Math.sign(span) * Math.hypot(span, u[node]);
       const angle = Math.atan(u[node] / span), cos = Math.cos(angle);
-      motion.pivots.set(node, { ...rail, span, radius, sin: Math.sin(angle), cos });
+      motion.pivots.set(node, { ...rail, node, span, radius, sin: Math.sin(angle), cos });
       u[node] = radius * angle;
       v[node] *= cos; // project the incoming velocity on the allowed tangent
     }
+    motion.ordered = Array.from(motion.pivots.values());
     return motion;
   }
 
   update(u: Float64Array): void {
-    for (const [i, p] of this.pivots) {
-      const angle = u[i] / p.radius;
+    for (const p of this.ordered) {
+      const angle = u[p.node] / p.radius;
       p.sin = Math.sin(angle); p.cos = Math.cos(angle);
     }
   }
@@ -60,16 +62,16 @@ export class RailMotion {
     return result;
   }
   addGravity(force: Float64Array, mass: Float64Array): void {
-    for (const [i, p] of this.pivots) if (p.axis === 1) force[i] += mass[i] * STANDARD_GRAVITY * p.sin;
+    for (const p of this.ordered) if (p.axis === 1) force[p.node] += mass[p.node] * STANDARD_GRAVITY * p.sin;
   }
   potential(mass: Float64Array): number {
     let energy = 0;
-    for (const [i, p] of this.pivots) if (p.axis === 1) energy += mass[i] * STANDARD_GRAVITY * (p.radius * p.cos - p.span);
+    for (const p of this.ordered) if (p.axis === 1) energy += mass[p.node] * STANDARD_GRAVITY * (p.radius * p.cos - p.span);
     return energy;
   }
   reaction(force: Float64Array, vz: Float64Array, mass: Float64Array): number {
     let value = 0;
-    for (const [i, p] of this.pivots) value += (p.cos - 1) * force[i] - mass[i] * p.sin * vz[i] ** 2 / p.radius;
+    for (const p of this.ordered) value += (p.cos - 1) * force[p.node] - mass[p.node] * p.sin * vz[p.node] ** 2 / p.radius;
     return value;
   }
 }

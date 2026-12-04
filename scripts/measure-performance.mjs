@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { cpus, platform, arch } from "node:os";
+import { GCProfiler, getHeapStatistics } from "node:v8";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -38,16 +39,21 @@ async function observe(root, preset, workload) {
     sim.start(); sim.step(8);
     sheet(sim);
     global.gc();
-    console.log("MEASURE_GEOMETRY");
+    const rssAtStartKiB = process.memoryUsage.rss() / 1024;
+    const profiler = new GCProfiler();
+    profiler.start();
+    const heapBefore = getHeapStatistics().used_heap_size;
     let geometry;
     const start = performance.now();
     for (let i = 0; i < 16; i++) geometry = sheet(sim);
     const ms = (performance.now() - start) / 16;
-    global.gc();
-    console.log("END_GEOMETRY");
+    const heapAfter = getHeapStatistics().used_heap_size;
+    const gc = profiler.stop().statistics;
+    const gcReclaimed = gc.reduce((sum, e) => sum + e.beforeGC.heapStatistics.usedHeapSize - e.afterGC.heapStatistics.usedHeapSize, 0);
     const hash = createHash("sha256").update(Buffer.from(geometry.surfaces.buffer))
       .update(Buffer.from(geometry.lines.buffer)).update(JSON.stringify(geometry.layers ?? null)).digest("hex");
-    return { ms, calls: 16, bytes: geometry.surfaces.byteLength + geometry.lines.byteLength, hash };
+    return { ms, calls: 16, rssAtStartKiB, peakRssKiB: process.resourceUsage().maxRSS, heapBefore, heapAfter, gcEvents: gc.length, gcReclaimed,
+      jsAllocatedPerCall: (heapAfter - heapBefore + gcReclaimed) / 16, bytes: geometry.surfaces.byteLength + geometry.lines.byteLength, hash };
   }
   const warmup = new Simulation(config);
   warmup.start(); warmup.step(20); warmup.snapshot();
@@ -112,13 +118,8 @@ if (process.argv[2] === "--compare") {
     writeFileSync(output, JSON.stringify(report, null, 2) + "\n");
   }
   for (let n = 0; n < +repeats; n++) {
-    const raw = execFileSync(process.execPath, ["--expose-gc", "--trace-gc-nvp", script, "--worker", root, "laminated", "geometry"],
-      { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
-    const sample = JSON.parse(raw.split("RESULT ").at(-1));
-    const trace = raw.split("MEASURE_GEOMETRY\n")[1].split("END_GEOMETRY")[0];
-    const allocation = [...trace.matchAll(/\ballocated=(\d+)/g)];
-    if (!allocation.length) throw new Error("В трассе V8 отсутствует счётчик выделенной памяти.");
-    report.geometry.push({ trial: n + 1, ...sample, jsAllocatedPerCall: allocation.reduce((sum, m) => sum + Number(m[1]), 0) / sample.calls });
+    const raw = execFileSync(process.execPath, ["--expose-gc", script, "--worker", root, "laminated", "geometry"], { encoding: "utf8" });
+    report.geometry.push({ trial: n + 1, ...JSON.parse(raw.split("RESULT ").at(-1)) });
   }
   for (const preset of materials) {
     const raw = execFileSync(process.execPath, ["--expose-gc", script, "--worker", root, preset, "flight"], { encoding: "utf8" });

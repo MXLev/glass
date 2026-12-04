@@ -17,6 +17,7 @@ export class AnnealedTips {
   private readonly degree: Uint8Array;
   private readonly pending: Uint8Array;
   private readonly tips = new Map<number, Direction[]>();
+  private active?: { incident: number[]; directions: Direction[] }[];
   private readonly front: boolean;
   private readonly rear: boolean;
   private readonly waveSpeed: number;
@@ -55,6 +56,7 @@ export class AnnealedTips {
   open(i: number, time: number): void {
     if (!this.eligible(i)) return;
     this.openedAt[i] = time;
+    this.active = undefined;
     const { edges, points } = this.mesh, edge = edges[i];
     for (let k = 0; k < 2; k++) {
       const tip = this.vertex(i, k);
@@ -81,8 +83,12 @@ export class AnnealedTips {
   // Keep initiation candidates; spend a candidate's energy at most once per step.
   extend(time: number, stress: Float64Array, batch: Int32Array, count: number): number {
     for (let i = 0; i < count; i++) this.pending[batch[i]] = 1;
-    for (const [tip, directions] of this.tips) {
-      if (this.incident[tip].some(i => this.pending[i])) continue;
+    const tips = this.active ??= Array.from(this.tips, ([tip, directions]) => ({ incident: this.incident[tip], directions }));
+    for (let t = 0; t < tips.length; t++) {
+      const { incident, directions } = tips[t];
+      let blocked = false;
+      for (let j = 0; j < incident.length; j++) if (this.pending[incident[j]]) { blocked = true; break; }
+      if (blocked) continue;
       let best: Direction | undefined, bestRatio = 0;
       for (const d of directions) {
         if (time < d.earliest || this.openedAt[d.edge] >= 0) continue;
