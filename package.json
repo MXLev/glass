@@ -9,6 +9,7 @@
     "build": "node scripts/build.mjs",
     "predeploy": "npm run typecheck && npm test && npm run build",
     "deploy": "node scripts/deploy.mjs",
+    "test:fallback": "node scripts/test-js-fallback.mjs",
     "test:browser": "npm run build && node --test tests/browser.test.mjs",
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/solver.test.mjs",

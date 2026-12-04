@@ -1,0 +1,32 @@
+{
+  "chromium": "156.0.8078.79",
+  "sampleMs": 750,
+  "before": {
+    "directLab": {
+      "workers": 2,
+      "webglContexts": 1
+    },
+    "ready": {
+      "callbacks": 45,
+      "sizeReads": 90
+    },
+    "paused": {
+      "callbacks": 45,
+      "sizeReads": 90
+    }
+  },
+  "after": {
+    "directLab": {
+      "workers": 1,
+      "webglContexts": 0
+    },
+    "ready": {
+      "callbacks": 0,
+      "sizeReads": 0
+    },
+    "paused": {
+      "callbacks": 0,
+      "sizeReads": 0
+    }
+  }
+}

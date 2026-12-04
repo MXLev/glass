@@ -12,17 +12,21 @@ async function load(root) {
   return { Simulation, PRESETS, sheet };
 }
 const [old, next] = await Promise.all([load(before), load(after)]);
+const bytes = view => Buffer.from(view.buffer, view.byteOffset, view.byteLength);
+function sameBytes(a, b, label) { assert.ok(bytes(a).equals(bytes(b)), label); }
 function compare(a, b, label, render) {
   assert.deepEqual(b.snapshot(), a.snapshot(), label + " / telemetry");
   assert.deepEqual(b.events, a.events, label + " / events");
   assert.equal(b.supportImpulse, a.supportImpulse, label + " / impulse");
   assert.equal(b.digest(), a.digest(), label + " / state");
+  for (const key of ["z", "vz", "broken", "stress"]) sameBytes(a[key], b[key], label + " / " + key);
+  if (a.film) for (const key of ["z", "vz", "force"]) sameBytes(a.film[key], b.film[key], label + " / film " + key);
+  if (a.film?.tears) sameBytes(a.film.tears.broken, b.film.tears.broken, label + " / film cuts");
   if (render) {
     const orig = old.sheet(a), out = next.sheet(b);
     assert.deepEqual(out.layers, orig.layers, label + " / layers");
     for (const key of ["surfaces", "lines"]) {
-      const bytes = a => Buffer.from(a.buffer, a.byteOffset, a.byteLength);
-      assert.ok(bytes(out[key]).equals(bytes(orig[key])), label + " / " + key);
+      sameBytes(out[key], orig[key], label + " / " + key);
     }
   }
 }

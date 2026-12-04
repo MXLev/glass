@@ -1,0 +1,123 @@
+{
+  "revision": "e8c3e2ecf7c703c5d3cf2ea278f8c8bec010f305",
+  "node": "v24.22.3",
+  "ticksPerMaterial": 60,
+  "samplingIntervalUs": 500,
+  "samples": 23645,
+  "topFunctions": [
+    {
+      "function": "simulation.ts / evaluate",
+      "selfSamples": 8350,
+      "percent": 35.31
+    },
+    {
+      "function": "interlayer.ts / evaluate",
+      "selfSamples": 6067,
+      "percent": 25.66
+    },
+    {
+      "function": "simulation.ts / step",
+      "selfSamples": 2744,
+      "percent": 11.6
+    },
+    {
+      "function": "film-tear.ts / split",
+      "selfSamples": 1968,
+      "percent": 8.32
+    },
+    {
+      "function": "simulation.ts / updateReaction",
+      "selfSamples": 857,
+      "percent": 3.62
+    },
+    {
+      "function": "interlayer.ts / rebind",
+      "selfSamples": 817,
+      "percent": 3.46
+    },
+    {
+      "function": " / (garbage collector)",
+      "selfSamples": 591,
+      "percent": 2.5
+    },
+    {
+      "function": "mesh.ts / partition",
+      "selfSamples": 477,
+      "percent": 2.02
+    },
+    {
+      "function": "mesh.ts / UnionFind",
+      "selfSamples": 398,
+      "percent": 1.68
+    },
+    {
+      "function": "mesh.ts / ",
+      "selfSamples": 279,
+      "percent": 1.18
+    },
+    {
+      "function": "simulation.ts / rebuildCaches",
+      "selfSamples": 190,
+      "percent": 0.8
+    },
+    {
+      "function": "rail.ts / update",
+      "selfSamples": 123,
+      "percent": 0.52
+    },
+    {
+      "function": "simulation.ts / applyCracks",
+      "selfSamples": 108,
+      "percent": 0.46
+    },
+    {
+      "function": "rail.ts / addGravity",
+      "selfSamples": 73,
+      "percent": 0.31
+    },
+    {
+      "function": " / (program)",
+      "selfSamples": 61,
+      "percent": 0.26
+    },
+    {
+      "function": "interlayer.ts / ",
+      "selfSamples": 61,
+      "percent": 0.26
+    }
+  ],
+  "workloads": [
+    {
+      "preset": "center",
+      "substepsWithMaterialEvaluation": 33844,
+      "hingeEvaluations": 23350637,
+      "activeHingesMin": 683,
+      "activeHingesMax": 764,
+      "digest": "8559c8ca"
+    },
+    {
+      "preset": "tempered",
+      "substepsWithMaterialEvaluation": 20933,
+      "hingeEvaluations": 2880894,
+      "activeHingesMin": 85,
+      "activeHingesMax": 764,
+      "digest": "10fafae7"
+    },
+    {
+      "preset": "laminated",
+      "substepsWithMaterialEvaluation": 62702,
+      "hingeEvaluations": 87290710,
+      "activeHingesMin": 1379,
+      "activeHingesMax": 1528,
+      "digest": "b5c73e59"
+    },
+    {
+      "preset": "tearable",
+      "substepsWithMaterialEvaluation": 72673,
+      "hingeEvaluations": 63707300,
+      "activeHingesMin": 603,
+      "activeHingesMax": 1528,
+      "digest": "50288556"
+    }
+  ]
+}
