@@ -168,8 +168,11 @@ export function makeMesh(config: Config, jitter?: number): Mesh {
 
 class UnionFind {
   private readonly parent: Int32Array;
+  count: number;
   constructor(size: number) {
-    this.parent = Int32Array.from({ length: size }, (_, id) => id);
+    this.count = size;
+    this.parent = new Int32Array(size);
+    for (let i = 0; i < size; i++) this.parent[i] = i;
   }
   root(i: number): number {
     const parent = this.parent;
@@ -181,7 +184,10 @@ class UnionFind {
   }
   join(a: number, b: number): void {
     const ra = this.root(a), rb = this.root(b);
-    if (ra !== rb) this.parent[Math.max(ra, rb)] = Math.min(ra, rb);
+    if (ra !== rb) {
+      this.parent[Math.max(ra, rb)] = Math.min(ra, rb);
+      this.count--;
+    }
   }
 }
 
@@ -200,51 +206,54 @@ export interface Topology {
   components: Component[];
 }
 
+function groupFaces(mesh: Mesh, sets: UnionFind) {
+  const faceComponent = new Int32Array(mesh.faces.length), components: Component[] = [];
+  for (let f = 0; f < faceComponent.length; f++) {
+    // UnionFind keeps the smallest ID as root. Its ID is assigned first.
+    const root = sets.root(f);
+    if (root === f) {
+      faceComponent[f] = components.length;
+      components.push({ faces: [], supported: false, mass: 0 });
+    } else faceComponent[f] = faceComponent[root];
+    const group = components[faceComponent[f]];
+    group.faces.push(f);
+    group.mass += mesh.cornerMass[3 * f] * 3;
+  }
+  for (const edge of mesh.edges) if (edge.supported) components[faceComponent[edge.faces[0]]].supported = true;
+  return { faceComponent, components };
+}
+
+export function partitionFaces(mesh: Mesh, broken: Uint8Array): Component[] {
+  const sets = new UnionFind(mesh.faces.length);
+  for (let i = 0; i < mesh.edges.length; i++) {
+    const faces = mesh.edges[i].faces;
+    if (faces[1] >= 0 && !broken[i]) sets.join(faces[0], faces[1]);
+  }
+  return groupFaces(mesh, sets).components;
+}
+
 export function partition(mesh: Mesh, broken: Uint8Array): Topology {
-  const cornerSets = new UnionFind(mesh.cornerVertex.length);
-  const faceSets = new UnionFind(mesh.faces.length);
-  for (const [i, edge] of mesh.edges.entries()) {
+  const cornerSets = new UnionFind(mesh.cornerVertex.length), faceSets = new UnionFind(mesh.faces.length);
+  for (let i = 0; i < mesh.edges.length; i++) {
+    const edge = mesh.edges[i];
     if (edge.faces[1] < 0 || broken[i]) continue;
     cornerSets.join(edge.left[0], edge.right[0]);
     cornerSets.join(edge.left[1], edge.right[1]);
     faceSets.join(edge.faces[0], edge.faces[1]);
   }
-
-  const nodes = new Map<number, number>();
-  const nodeMass: number[] = [];
-  const nodeFace: number[] = [];
-  const cornerNode = mesh.cornerVertex.map((_, c) => {
+  const cornerNode = new Int32Array(mesh.cornerVertex.length), nodeMass = new Float64Array(cornerSets.count);
+  const nodeFace = new Int32Array(cornerSets.count), pinned = new Uint8Array(cornerSets.count);
+  let count = 0;
+  for (let c = 0; c < cornerNode.length; c++) {
     const root = cornerSets.root(c);
-    let id = nodes.get(root);
-    if (id === undefined) {
-      id = nodes.size;
-      nodes.set(root, id);
-      nodeMass.push(0);
-      nodeFace.push(Math.floor(c / 3));
-    }
-    nodeMass[id] += mesh.cornerMass[c];
-    return id;
-  });
-  const ids = new Map<number, number>();
-  const components: Component[] = [];
-  const faceComponent = Int32Array.from(mesh.faces, (face, f) => {
-    const root = faceSets.root(f);
-    let id = ids.get(root);
-    if (id === undefined) {
-      id = components.length;
-      ids.set(root, id);
-      components.push({ faces: [], supported: false, mass: 0 });
-    }
-    components[id].faces.push(f);
-    components[id].mass += mesh.cornerMass[3 * f] * 3;
-    return id;
-  });
-  const pinned = new Uint8Array(nodes.size);
-  for (const edge of mesh.edges) {
-    if (!edge.supported) continue;
-    components[faceComponent[edge.faces[0]]].supported = true;
-    pinned[cornerNode[edge.left[0]]] = 1;
-    pinned[cornerNode[edge.left[1]]] = 1;
+    if (root === c) {
+      cornerNode[c] = count;
+      nodeFace[count++] = Math.floor(c / 3);
+    } else cornerNode[c] = cornerNode[root];
+    nodeMass[cornerNode[c]] += mesh.cornerMass[c];
   }
-  return { cornerNode, nodeMass: Float64Array.from(nodeMass), nodeFace: Int32Array.from(nodeFace), pinned, faceComponent, components };
+  for (const edge of mesh.edges) {
+    if (edge.supported) pinned[cornerNode[edge.left[0]]] = pinned[cornerNode[edge.left[1]]] = 1;
+  }
+  return { cornerNode, nodeMass, nodeFace, pinned, ...groupFaces(mesh, faceSets) };
 }

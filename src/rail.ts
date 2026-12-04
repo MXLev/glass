@@ -10,6 +10,8 @@ interface Pivot extends Rail { radius: number; span: number; sin: number; cos: n
 // finite rigid rotation, while differences in slope still load the internal hinges.
 export class RailMotion {
   private readonly pivots = new Map<number, Pivot>();
+  get active(): boolean { return this.pivots.size > 0; }
+
   static bind(mesh: Mesh, top: Topology, u: Float64Array, v: Float64Array, previous: RailMotion, old: Topology): RailMotion {
     const motion = new RailMotion();
     if (mesh.ply) return motion;

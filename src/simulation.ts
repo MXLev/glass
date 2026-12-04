@@ -1,10 +1,11 @@
+import { plateKernel, type PlateKernel } from "./plate-kernel.ts";
 import {
   AIR_DAMPING, CONTACT_STIFFNESS, DECK_Y, PANE_CENTER_Y, RAMP_TIME, STANDARD_GRAVITY,
   TICK, parseConfig, frontSurfaceZ, sphereLaunchZ, type Config,
 } from "./config.ts";
 import { makeMesh, partition, type Mesh, type Topology } from "./mesh.ts";
-import { add, rotate, type Vec3 } from "./math.ts";
-import { advanceBody, kineticRigid, makeRigidBody, type MassPoint, type RigidBody } from "./rigid.ts";
+import type { Vec3 } from "./math.ts";
+import { advanceBody, bodyPoint, kineticRigid, makeRigidBody, type MassPoint, type RigidBody } from "./rigid.ts";
 import { Interlayer } from "./interlayer.ts";
 import { Tempering } from "./tempering.ts";
 import { RailMotion } from "./rail.ts";
@@ -73,6 +74,8 @@ export interface Snapshot {
   releasedEnergy: number;
 }
 
+function isZero(value: number): boolean { return value === 0; }
+
 function isInTriangle(x: number, y: number, a: { x: number; y: number }, b: typeof a, c: typeof a): boolean {
   const line = (p: typeof a, q: typeof a) => (q.x - p.x) * (y - p.y) - (q.y - p.y) * (x - p.x);
   return line(a, b) >= -1e-12 && line(b, c) >= -1e-12 && line(c, a) >= -1e-12;
@@ -98,6 +101,10 @@ export class Simulation {
   sphereZ: number;
   sphereVz = 0;
   supportImpulse = 0;
+  private readonly kernel?: PlateKernel;
+  private mobileNodes = new Int32Array();
+  private fixedNodes = new Int32Array();
+  private fixedFilmNodes = new Int32Array();
   private readonly options: SimulationOptions;
   private sphereRearmed = false;
   private waitingForFrontClearance = false;
@@ -152,17 +159,18 @@ export class Simulation {
     if (this.config.material === "tempered" || (this.film && this.config.plyTreatment !== "none")) this.tempering = new Tempering(this.config, this.mesh);
     this.frontSurface = frontSurfaceZ(this.config);
     const { faces, edges } = this.mesh;
+    this.kernel = plateKernel(this.mesh, this.config.filmFailure === "tearable");
     this.broken = new Uint8Array(edges.length);
-    this.stress = new Float64Array(edges.length);
+    this.stress = this.kernel?.stress ?? new Float64Array(edges.length);
     this.bodyByFace = new Array(faces.length);
     this.localByCorner = new Array(this.mesh.cornerVertex.length);
     this.activeEdges = new Int32Array(edges.length);
     this.edgeNodes = new Int32Array(4 * edges.length);
-    this.candidates = new Int32Array(edges.length);
+    this.candidates = this.kernel?.candidates ?? new Int32Array(edges.length);
     this.topology = partition(this.mesh, this.broken);
     this.z = new Float64Array(this.topology.nodeMass.length);
     this.vz = new Float64Array(this.z.length);
-    this.zForce = new Float64Array(this.z.length);
+    this.zForce = this.kernel?.force.subarray(0, this.z.length) ?? new Float64Array(this.z.length);
     this.inverseMass = new Float64Array(this.z.length);
 
     this.sphereZ = sphereLaunchZ(this.config);
@@ -202,6 +210,10 @@ export class Simulation {
 
   private contactDeflection(): number {
     let position = 0;
+    if (!this.rail.active) {
+      for (let i = 0; i < this.contactNodes.length; i++) position += this.contactWeights[i] * this.z[this.contactNodes[i]];
+      return position;
+    }
     for (let i = 0; i < this.contactNodes.length; i++) {
       const node = this.contactNodes[i];
       position += this.contactWeights[i] * this.rail.z(node, this.z[node]);
@@ -273,25 +285,40 @@ export class Simulation {
     const { cornerNode, nodeMass, pinned, faceComponent, components, nodeFace } = this.topology;
     const boundedRow = new Float64Array(nodeMass.length);
     this.inverseMass = nodeMass.map((m, id) => pinned[id] || this.bodyByFace[nodeFace[id]] || (!this.film && !components[faceComponent[nodeFace[id]]].supported) ? 0 : 1 / m);
+    const mobile: number[] = [], fixed: number[] = [];
+    for (let i = 0; i < nodeMass.length; i++) {
+      if (this.inverseMass[i]) mobile.push(i);
+      if (pinned[i]) fixed.push(i);
+    }
+    this.mobileNodes = Int32Array.from(mobile);
+    this.fixedNodes = Int32Array.from(fixed);
     this.film?.rebind(this.topology);
+    if (this.film) {
+      const pinnedFilm: number[] = [];
+      for (let i = 0; i < this.film.pinned.length; i++) if (this.film.pinned[i]) pinnedFilm.push(i);
+      this.fixedFilmNodes = Int32Array.from(pinnedFilm);
+      if (this.kernel) this.film.bindKernel(this.kernel);
+    }
     let count = 0;
-    for (const [i, edge] of this.mesh.edges.entries()) {
+    for (let i = 0; i < this.mesh.edges.length; i++) {
+      const edge = this.mesh.edges[i];
       if (edge.faces[1] < 0 || this.broken[i]) continue;
       if (this.bodyByFace[edge.faces[0]]) {
         this.stress[i] = 0;
         continue;
       }
       const offset = 4 * count;
-      const hints = [edge.left[0], edge.left[1], edge.left[2], edge.right[2]];
-      const rowScale = edge.stiffness * edge.coefficients.reduce((sum, x) => sum + Math.abs(x), 0);
+      const a = edge.coefficients;
+      const rowScale = edge.stiffness * (Math.abs(a[0]) + Math.abs(a[1]) + Math.abs(a[2]) + Math.abs(a[3]));
       for (let k = 0; k < 4; k++) {
-        const node = cornerNode[hints[k]];
+        const node = cornerNode[k === 3 ? edge.right[2] : edge.left[k]];
         this.edgeNodes[offset + k] = node;
         boundedRow[node] += rowScale * Math.abs(edge.coefficients[k]) * this.inverseMass[node];
       }
       this.activeEdges[count++] = i;
     }
     this.activeCount = count;
+    this.kernel?.bindHinges(this.mesh, this.activeEdges, this.edgeNodes, count, this.tempering);
 
     this.contactNodes = [];
     this.contactWeights = [];
@@ -323,7 +350,7 @@ export class Simulation {
     if (this.film) this.maxStep = Math.min(this.maxStep, 0.5 / this.film.dampingBound);
   }
 
-  private evaluate(time: number, allowBreak: boolean): void {
+  private bend(time: number, allowBreak: boolean): void {
     const force = this.zForce, u = this.z, nodes = this.edgeNodes;
     force.fill(0);
     this.candidateCount = 0;
@@ -348,21 +375,39 @@ export class Simulation {
         this.candidates[this.candidateCount++] = index;
       }
     }
+    this.currentStress = stress;
+    this.elasticEnergy = elastic;
+  }
+
+  private evaluate(time: number, allowBreak: boolean): void {
+    const kernel = this.kernel;
+    if (kernel) {
+      this.candidateCount = kernel.bend(this.z, this.activeCount, allowBreak, time, this.tempering?.compression ?? 0);
+      this.currentStress = kernel.stats[0];
+      this.elasticEnergy = kernel.stats[1];
+    } else {
+      this.bend(time, allowBreak);
+    }
     if (allowBreak && this.annealedTips) {
       this.candidateCount = this.annealedTips.extend(time, this.stress, this.candidates, this.candidateCount);
     }
-    this.currentStress = stress;
-    this.framePeakStress = Math.max(this.framePeakStress, stress);
-    this.peakStress = Math.max(this.peakStress, stress);
-    this.elasticEnergy = elastic;
-    this.film?.evaluate(u, this.vz, force);
-    this.rail.update(u);
-    this.rail.addGravity(force, this.topology.nodeMass);
+    this.framePeakStress = Math.max(this.framePeakStress, this.currentStress);
+    this.peakStress = Math.max(this.peakStress, this.currentStress);
+    this.film?.evaluate(this.z, this.vz, this.zForce, kernel);
+    if (this.rail.active) {
+      this.rail.update(this.z);
+      this.rail.addGravity(this.zForce, this.topology.nodeMass);
+    }
     this.evaluateLoad(time);
     this.updateReaction();
   }
 
   private distributeLoad(load: number): void {
+    if (!load) return;
+    if (!this.rail.active) {
+      for (let i = 0; i < this.contactNodes.length; i++) this.zForce[this.contactNodes[i]] -= load * this.contactWeights[i];
+      return;
+    }
     for (let i = 0; i < this.contactNodes.length; i++) {
       const node = this.contactNodes[i];
       this.zForce[node] -= load * this.contactWeights[i] * this.rail.normal(node);
@@ -393,15 +438,18 @@ export class Simulation {
 
   private updateReaction(): void {
     const force = this.zForce;
-    this.reaction = this.rail.reaction(force, this.vz, this.topology.nodeMass);
-    if (this.loadForce) for (let i = 0; i < this.contactNodes.length; i++) {
-      this.reaction += this.loadForce * this.contactWeights[i] * (1 - this.rail.normal(this.contactNodes[i]));
+    let reaction = 0;
+    if (this.rail.active) {
+      reaction = this.rail.reaction(force, this.vz, this.topology.nodeMass);
+      if (this.loadForce) for (let i = 0; i < this.contactNodes.length; i++) {
+        reaction += this.loadForce * this.contactWeights[i] * (1 - this.rail.normal(this.contactNodes[i]));
+      }
     }
-    const pinned = this.topology.pinned;
-    for (let i = 0; i < force.length; i++) if (pinned[i]) this.reaction -= force[i];
+    for (let j = 0; j < this.fixedNodes.length; j++) reaction -= force[this.fixedNodes[j]];
     if (this.film) {
-      for (let i = 0; i < this.film.force.length; i++) if (this.film.pinned[i]) this.reaction -= this.film.force[i];
+      for (let j = 0; j < this.fixedFilmNodes.length; j++) reaction -= this.film.force[this.fixedFilmNodes[j]];
     }
+    this.reaction = reaction;
   }
 
   private applyCracks(time: number): void {
@@ -424,15 +472,19 @@ export class Simulation {
     }
     const next = partition(this.mesh, this.broken);
     const z = new Float64Array(next.nodeMass.length), vz = new Float64Array(z.length);
-    for (const [corner, node] of next.cornerNode.entries()) {
-      z[node] = this.z[old.cornerNode[corner]];
-      vz[node] = this.vz[old.cornerNode[corner]];
+    let transferred = 0;
+    for (let c = 0; c < next.cornerNode.length; c++) {
+      const node = next.cornerNode[c];
+      if (node !== transferred) continue;
+      z[node] = this.z[old.cornerNode[c]];
+      vz[node] = this.vz[old.cornerNode[c]];
+      transferred++;
     }
     const previousRail = this.rail;
     this.topology = next;
     this.z = z;
     this.vz = vz;
-    this.zForce = new Float64Array(z.length);
+    this.zForce = this.kernel?.force.subarray(0, z.length) ?? new Float64Array(z.length);
     if (this.film?.tears) {
       const offset = this.mesh.ply!.faces;
       for (const stack of this.film.tears.freePackages(this.broken)) {
@@ -500,6 +552,14 @@ export class Simulation {
       let dt = TICK / (Math.ceil(TICK / stable) * this.refinement);
       let damping = Math.exp(-this.damping * dt / 2);
       const end = (this.ticks + 1) * TICK;
+      // An untouched pane has exactly zero internal forces. Keep the same
+      // Verlet clock and free-flight additions up to the first contact substep.
+      let atRest = !this.brokenCount && !this.peakStress && !this.peakForce && !this.reaction
+        && (!this.started || this.config.load === "impact")
+        && this.z.every(isZero) && this.vz.every(isZero) && this.zForce.every(isZero)
+        && (!this.film || (!this.film.tears?.count && this.film.z.every(isZero)
+          && this.film.vz.every(isZero) && this.film.force.every(isZero)))
+        && (!this.tempering || !this.tempering.arrival.some(Number.isFinite));
       while (TICK - elapsed > 1e-13) {
         if (this.maxStep < stable || dt > TICK - elapsed + 1e-13) {
           stable = this.maxStep;
@@ -507,11 +567,25 @@ export class Simulation {
           dt = remaining / (Math.ceil(remaining / stable) * this.refinement);
           damping = Math.exp(-this.damping * dt / 2);
         }
+        if (atRest) {
+          const flying = this.started && this.config.load === "impact";
+          const nextZ = flying ? this.sphereZ + dt * this.sphereVz : this.sphereZ;
+          const clear = this.frontSurface + this.config.radius <= nextZ;
+          if (!flying || clear || this.waitingForFrontClearance) {
+            if (flying && clear) this.waitingForFrontClearance = false;
+            this.sphereZ = nextZ;
+            elapsed += dt;
+            this.minimumStep = Math.min(this.minimumStep, dt);
+            continue;
+          }
+          atRest = false;
+        }
         const half = dt * 0.5, reactionBefore = this.reaction;
         const powerBefore = this.film?.dissipationRate ?? 0;
         const z = this.z, vz = this.vz, inverse = this.inverseMass;
-        for (let i = 0; i < z.length; i++) {
-          if (!inverse[i]) continue;
+        const mobile = this.mobileNodes;
+        for (let j = 0; j < mobile.length; j++) {
+          const i = mobile[j];
           vz[i] = damping * vz[i] + half * this.zForce[i] * inverse[i];
           z[i] += dt * vz[i];
         }
@@ -524,8 +598,9 @@ export class Simulation {
         this.minimumStep = Math.min(this.minimumStep, dt);
         const substepTime = TICK - elapsed <= 1e-13 ? end : this.time + elapsed;
         this.evaluate(substepTime, this.fracture);
-        for (let i = 0; i < z.length; i++) {
-          if (inverse[i]) vz[i] = damping * (vz[i] + half * this.zForce[i] * inverse[i]);
+        for (let j = 0; j < mobile.length; j++) {
+          const i = mobile[j];
+          vz[i] = damping * (vz[i] + half * this.zForce[i] * inverse[i]);
         }
         if (this.film) {
           this.film.finishKick(half, damping);
@@ -555,14 +630,15 @@ export class Simulation {
         && b.velocity.every(Number.isFinite) && b.angularMomentum.every(Number.isFinite));
   }
 
-  cornerPosition(corner: number): Vec3 {
+  cornerPosition(corner: number, out: Vec3 = [0, 0, 0]): Vec3 {
     const body = this.bodyByFace[Math.floor(corner / 3)];
-    if (body) return add(body.position, rotate(body.orientation, this.localByCorner[corner]!));
+    if (body) return bodyPoint(body, this.localByCorner[corner]!, out);
     const { x, y } = this.mesh.points[this.mesh.cornerVertex[corner]];
     const ply = this.mesh.ply;
     const offset = ply ? (corner < 3 * ply.faces ? ply.frontZ : ply.rearZ) : 0;
     const node = this.topology.cornerNode[corner];
-    return this.rail.position(node, [x, y + PANE_CENTER_Y, this.z[node] + offset]);
+    out[0] = x; out[1] = y + PANE_CENTER_Y; out[2] = this.z[node] + offset;
+    return this.rail.position(node, out);
   }
 
   normalMomentum(): number {

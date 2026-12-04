@@ -74,9 +74,9 @@ function applyImpulse(body: RigidBody, arm: Vec3, impulse: Vec3): void {
 }
 
 export function collideDeck(body: RigidBody, plane = DECK_Y, bounce = 0.19, friction = 0.46): number {
-  const offsets = body.localPoints.map(p => rotate(body.orientation, p));
+  const rotated: Vec3 = [0, 0, 0];
   let lowest = Infinity;
-  for (const offset of offsets) lowest = Math.min(lowest, offset[1]);
+  for (const point of body.localPoints) lowest = Math.min(lowest, rotate(body.orientation, point, rotated)[1]);
   const half = rotate(body.orientation, [0, 0, body.halfThickness]);
   const side = half[1] > 0 ? scale(half, -1) : half[1] < 0 ? half : [0, 0, 0] as Vec3;
   const penetration = plane - (body.position[1] + lowest + side[1]);
@@ -85,9 +85,10 @@ export function collideDeck(body: RigidBody, plane = DECK_Y, bounce = 0.19, fric
 
   let arm: Vec3 = [0, 0, 0];
   let count = 0;
-  for (const offset of offsets) {
-    if (offset[1] - lowest > 1e-5) continue; // Group coincident contact points within 10 µm.
-    arm = add(arm, offset);
+  for (const point of body.localPoints) {
+    rotate(body.orientation, point, rotated);
+    if (rotated[1] - lowest > 1e-5) continue; // Group coincident contact points within 10 µm.
+    arm[0] += rotated[0]; arm[1] += rotated[1]; arm[2] += rotated[2];
     count++;
   }
   arm = add(scale(arm, 1 / count), side);
@@ -122,4 +123,10 @@ export function advanceBody(body: RigidBody, duration: number): void {
     body.orientation = advanceRotation(body.orientation, rotate(half, localSpin), dt);
     collideDeck(body);
   }
+}
+
+export function bodyPoint(body: RigidBody, local: Vec3, out: Vec3): Vec3 {
+  rotate(body.orientation, local, out);
+  out[0] += body.position[0]; out[1] += body.position[1]; out[2] += body.position[2];
+  return out;
 }

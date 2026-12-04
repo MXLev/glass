@@ -30,6 +30,8 @@ export abstract class SceneView {
   private lastFlight?: FlightPath;
   private drag?: { id: number; x: number; y: number; startX: number; startY: number; moved: boolean; staged: boolean };
 
+  onChange?: () => void;
+
   constructor(readonly canvas: HTMLCanvasElement, private readonly aim: PickPoint) {
     canvas.addEventListener("pointerdown", event => {
       if (event.button !== 0 || !event.isPrimary) return;
@@ -77,16 +79,19 @@ export abstract class SceneView {
     this.yaw += dx;
     this.pitch = Math.max(-.17, Math.min(1.48, this.pitch + dy));
     this.dirty = true;
+    this.onChange?.();
   }
   private zoom(amount: number): void {
     this.distance = Math.max(.74, Math.min(5.4, this.distance * Math.exp(amount)));
     this.dirty = true;
+    this.onChange?.();
   }
   camera(preset: "orbit" | "front"): void {
     this.yaw = preset === "front" ? 0 : .43;
     this.pitch = preset === "front" ? 0 : .23;
     this.distance = 1.87;
     this.dirty = true;
+    this.onChange?.();
   }
   private pick(x: number, y: number, stageOnly: boolean): void {
     if (!this.lastConfig) return;

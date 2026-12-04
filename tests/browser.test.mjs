@@ -646,3 +646,45 @@ test("Бенчмарки новых материалов с независимы
   }
 });
 
+
+test("Прямая ссылка Validation Lab и покой сцены сохраняют ресурсы браузера", async t => {
+  const context = await browser.newContext();
+  t.after(() => context.close());
+  await context.addInitScript(() => {
+    window.glassCounts = { frames: 0, webgl: 0, sizes: 0 };
+    const raf = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = fn => raf(ts => { window.glassCounts.frames++; fn(ts); });
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function(type, ...rest) {
+      if (type === "webgl2") window.glassCounts.webgl++;
+      return getContext.call(this, type, ...rest);
+    };
+    for (const key of ["clientWidth", "clientHeight"]) {
+      const desc = Object.getOwnPropertyDescriptor(Element.prototype, key);
+      Object.defineProperty(Element.prototype, key, { ...desc, get() {
+        if (this.id === "viewport") window.glassCounts.sizes++;
+        return desc.get.call(this);
+      } });
+    }
+  });
+  const page = await context.newPage();
+  await page.goto(url + "#validation/laminate-cracks");
+  await page.locator("#run-selected:enabled").waitFor();
+  assert.equal(page.workers().length, 1);
+  assert.equal(await page.evaluate(() => window.glassCounts.webgl), 0);
+  await page.locator("#nav-scene").click();
+  await page.locator("#run:enabled").waitFor();
+  await page.waitForFunction(() => window.glassCounts.sizes > 0);
+  await afterPaint(page);
+  const old = await page.evaluate(() => ({ ...window.glassCounts }));
+  await page.waitForTimeout(500);
+  assert.deepEqual(await page.evaluate(() => window.glassCounts), old);
+  await page.locator("#viewport").press("ArrowLeft");
+  await page.waitForFunction(n => window.glassCounts.sizes > n, old.sizes);
+  await page.locator("#step").click();
+  await page.waitForFunction(() => document.querySelector("#sim-time").title.endsWith(" 1"));
+  await afterPaint(page);
+  const paused = await page.evaluate(() => ({ ...window.glassCounts }));
+  await page.waitForTimeout(500);
+  assert.deepEqual(await page.evaluate(() => window.glassCounts), paused);
+});

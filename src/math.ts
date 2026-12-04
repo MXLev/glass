@@ -12,10 +12,13 @@ export const cross = (a: Vec3, b: Vec3): Vec3 => [
 export const length = (a: Vec3): number => Math.hypot(...a);
 export const normalize = (a: Vec3): Vec3 => scale(a, 1 / (length(a) || 1));
 
-export function rotate(q: Quat, v: Vec3): Vec3 {
-  const axis: Vec3 = [q[0], q[1], q[2]];
-  const twice = scale(cross(axis, v), 2);
-  return add(v, add(scale(twice, q[3]), cross(axis, twice)));
+export function rotate(q: Quat, v: Vec3, out: Vec3 = [0, 0, 0]): Vec3 {
+  const x = v[0], y = v[1], z = v[2];
+  const a = 2 * (q[1] * z - q[2] * y), b = 2 * (q[2] * x - q[0] * z), c = 2 * (q[0] * y - q[1] * x);
+  out[0] = x + (a * q[3] + (q[1] * c - q[2] * b));
+  out[1] = y + (b * q[3] + (q[2] * a - q[0] * c));
+  out[2] = z + (c * q[3] + (q[0] * b - q[1] * a));
+  return out;
 }
 
 export const conjugate = (q: Quat): Quat => [-q[0], -q[1], -q[2], q[3]];

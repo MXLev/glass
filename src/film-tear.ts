@@ -1,4 +1,4 @@
-import { partition, type Mesh, type Topology } from "./mesh.ts";
+import { partition, partitionFaces, type Mesh, type Topology } from "./mesh.ts";
 import type { RigidBody } from "./rigid.ts";
 import type { Vec3 } from "./math.ts";
 
@@ -40,12 +40,14 @@ export class FilmTears {
 
   split(z: Float64Array): boolean {
     let lo = Infinity, hi = -Infinity;
-    for (const value of z) { lo = Math.min(lo, value); hi = Math.max(hi, value); }
+    for (let i = 0; i < z.length; i++) { lo = Math.min(lo, z[i]); hi = Math.max(hi, z[i]); }
     if (hi - lo < this.minRange) return false;
     const nodes = this.topology.cornerNode, before = this.count;
     for (let f = 0; f < this.mesh.faces.length; f++) {
       if (this.bodies[f]) continue;
       const edges = this.mesh.faces[f].edges, first = 3 * f;
+      const za = z[nodes[first]], zb = z[nodes[first + 1]], zc = z[nodes[first + 2]];
+      if (Math.max(za, zb, zc) - Math.min(za, zb, zc) < this.minRange) continue;
       for (let k = 0; k < 3; k++) {
         const e = edges[k];
         if (this.broken[e] || this.mesh.edges[e].faces[1] < 0) continue;
@@ -65,6 +67,6 @@ export class FilmTears {
     // Every film face stays bonded to its matching glass faces. An adjacent
     // stack can be separated only where all three layers have a cut.
     const cut = this.broken.map((value, i) => value && glassBroken[i] && glassBroken[i + n]);
-    return partition(this.mesh, cut).components.filter(c => !c.supported && !this.bodies[c.faces[0]]).map(c => c.faces);
+    return partitionFaces(this.mesh, cut).filter(c => !c.supported && !this.bodies[c.faces[0]]).map(c => c.faces);
   }
 }

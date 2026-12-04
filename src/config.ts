@@ -1,4 +1,4 @@
-export const VERSION = "0.2.3";
+export const VERSION = "0.2.4";
 export const TICK = 1 / 240;
 export const STANDARD_GRAVITY = 9.80665;
 export const DECK_Y = 0.10;

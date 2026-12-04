@@ -1,7 +1,9 @@
+import type { PlateKernel } from "./plate-kernel.ts";
 import { DECK_Y, PANE_CENTER_Y, STANDARD_GRAVITY, type Config } from "./config.ts";
 import type { Mesh, Topology } from "./mesh.ts";
 import { FilmTears } from "./film-tear.ts";
-import { add, rotate, type Vec3 } from "./math.ts";
+import type { Vec3 } from "./math.ts";
+import { bodyPoint } from "./rigid.ts";
 
 export const PVB_DENSITY = 1070; // kg/m³
 // Effective transverse Kelvin–Voigt attachment, not measured PVB shear data.
@@ -90,11 +92,12 @@ export class Interlayer {
 
   nodeAt(corner: number): number { return this.tears?.topology.cornerNode[corner] ?? this.mesh.cornerVertex[corner]; }
   movingInBody(i: number): boolean { return !!this.tears && !!this.tears.bodies[this.tears.topology.nodeFace[i]]; }
-  cornerPosition(corner: number): Vec3 {
+  cornerPosition(corner: number, out: Vec3 = [0, 0, 0]): Vec3 {
     const body = this.tears?.bodies[Math.floor(corner / 3)];
-    if (body) return add(body.position, rotate(body.orientation, this.tears!.local[corner]!));
+    if (body) return bodyPoint(body, this.tears!.local[corner]!, out);
     const p = this.mesh.points[this.mesh.cornerVertex[corner]];
-    return [p.x, p.y + PANE_CENTER_Y, this.z[this.nodeAt(corner)]];
+    out[0] = p.x; out[1] = p.y + PANE_CENTER_Y; out[2] = this.z[this.nodeAt(corner)];
+    return out;
   }
   split(): boolean {
     if (!this.tears) return false;
@@ -142,19 +145,27 @@ export class Interlayer {
         if (pair) pair.area += area; else pairs.set(key, { g, p, area });
         if (c < n) this.gravityEnergy += tears.mesh.cornerMass[fc] * STANDARD_GRAVITY * (PANE_CENTER_Y + tears.mesh.points[tears.mesh.cornerVertex[fc]].y - DECK_Y);
       }
-      const bonds = Array.from(pairs.values());
-      this.glassNode = Int32Array.from(bonds, b => b.g);
-      this.vertex = Int32Array.from(bonds, b => b.p);
-      this.bondK = Float64Array.from(bonds, b => this.stiffnessPerArea * b.area);
-      this.bondC = Float64Array.from(bonds, b => this.viscosityPerArea * b.area);
+      this.glassNode = new Int32Array(pairs.size);
+      this.vertex = new Int32Array(pairs.size);
+      this.bondK = new Float64Array(pairs.size);
+      this.bondC = new Float64Array(pairs.size);
+      let i = 0;
+      for (const bond of pairs.values()) {
+        this.glassNode[i] = bond.g; this.vertex[i] = bond.p;
+        this.bondK[i] = this.stiffnessPerArea * bond.area;
+        this.bondC[i++] = this.viscosityPerArea * bond.area;
+      }
       this.retained = topology.components.filter(c => !c.supported && !tears.bodies[c.faces[0] % tears.mesh.faces.length]).length;
       return;
     }
-    this.vertex = new Int32Array(topology.nodeMass.length);
-    this.bondK = new Float64Array(this.vertex.length);
-    this.bondC = new Float64Array(this.vertex.length);
-    for (const [corner, node] of topology.cornerNode.entries()) this.vertex[node] = this.mesh.cornerVertex[corner];
-    for (const [node, mass] of topology.nodeMass.entries()) {
+    if (this.vertex.length !== topology.nodeMass.length) {
+      this.vertex = new Int32Array(topology.nodeMass.length);
+      this.bondK = new Float64Array(this.vertex.length);
+      this.bondC = new Float64Array(this.vertex.length);
+    }
+    for (let c = 0; c < topology.cornerNode.length; c++) this.vertex[topology.cornerNode[c]] = this.mesh.cornerVertex[c];
+    for (let node = 0; node < topology.nodeMass.length; node++) {
+      const mass = topology.nodeMass[node];
       const thickness = topology.nodeFace[node] < this.mesh.ply!.faces ? this.config.thickness : this.config.rearThickness;
       const area = mass / (this.config.density * thickness);
       this.bondK[node] = this.stiffnessPerArea * area;
@@ -163,9 +174,22 @@ export class Interlayer {
     this.retained = topology.components.reduce((n, c) => n + Number(!c.supported), 0);
   }
 
+  bindKernel(kernel: PlateKernel): void {
+    kernel.bindFilm(this.vertex, this.glassNode, this.bondK, this.bondC, this.endA, this.endB,
+      this.length, this.axial, this.tears?.bodies);
+    this.force = kernel.filmForce.subarray(0, this.z.length);
+  }
+
   filmVertex(node: number): number { return this.vertex[node]; }
 
-  evaluate(z: Float64Array, vz: Float64Array, force: Float64Array): void {
+  evaluate(z: Float64Array, vz: Float64Array, force: Float64Array, kernel?: PlateKernel): void {
+    if (kernel) {
+      kernel.couple(vz, this.z, this.vz);
+      this.energy = kernel.stats[2];
+      this.dissipationRate = kernel.stats[3];
+      this.maxOpening = kernel.stats[4];
+      return;
+    }
     this.force.fill(0);
     let energy = 0, power = 0, opening = 0;
     for (let i = 0; i < this.vertex.length; i++) {

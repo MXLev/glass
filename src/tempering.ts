@@ -12,8 +12,8 @@ export function residualStress(z: number, thickness: number, compression: number
 export class Tempering {
   readonly initialEnergy: number;
   readonly arrival: Float64Array;
-  private readonly reserve: Float64Array;
-  private readonly treated: Uint8Array;
+  readonly reserve: Float64Array;
+  readonly treated: Uint8Array;
   private readonly locked: number;
   private readonly incident: number[][];
   private readonly degree: Uint8Array;

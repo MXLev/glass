@@ -153,3 +153,17 @@ test("Рост трещин учитывает обработку каждого
     assert.equal(replacement.snapshot().broken, 0);
   }
 });
+
+test("Свободный полёт не останавливает заданное движение стекла и плёнки", () => {
+  for (const part of ["glass", "film"]) {
+    const sim = new Simulation(PRESETS.laminated);
+    sim.start();
+    const layer = part === "film" ? sim.film : sim;
+    const free = (layer.pinned ?? sim.topology.pinned).findIndex(p => !p);
+    layer.vz[free] = .02;
+    sim.step();
+    const s = sim.snapshot();
+    assert.equal(s.contactForce, 0);
+    assert.ok(s.glassKinetic > 0 && s.filmKinetic > 0, part);
+  }
+});

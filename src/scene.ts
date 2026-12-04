@@ -79,7 +79,11 @@ export class Scene {
   private busy = false;
   private view: ViewMode = 0;
   private flight?: FlightPath;
+  private visible = false;
   private raf?: number;
+  private readonly wake = (): void => {
+    if (this.visible && this.raf === undefined) this.raf = requestAnimationFrame(this.animate);
+  };
   private lastTime = 0;
 
   constructor() {
@@ -97,6 +101,12 @@ export class Scene {
     } catch (error) {
       this.graphicsError(errorText(error));
     }
+    if (this.viewport) this.viewport.onChange = this.wake;
+    new ResizeObserver(this.wake).observe(byId("viewport").parentElement!);
+    window.addEventListener("resize", this.wake);
+    const watchPixelRatio = () => matchMedia("(resolution: " + devicePixelRatio + "dppx)")
+      .addEventListener("change", () => { this.wake(); watchPixelRatio(); }, { once: true });
+    watchPixelRatio();
     byId("camera-orbit").onclick = () => this.viewport?.camera("orbit");
     byId("camera-front").onclick = () => this.viewport?.camera("front");
     byId("layer-view").onchange = () => this.updateLayer();
@@ -106,6 +116,7 @@ export class Scene {
         this.view = Number(button.dataset.view) as ViewMode;
         for (const item of modes) item.setAttribute("aria-pressed", String(item === button));
         byId("stress-guide").hidden = this.view !== 1;
+        this.wake();
       };
     }
     byId("run").onclick = () => this.phase === "running" ? this.pause() : this.start("run");
@@ -139,6 +150,8 @@ export class Scene {
       old.replaceWith(canvas);
       try {
         this.viewport = new Projection(canvas, this.setAim);
+        this.viewport.onChange = this.wake;
+        this.wake();
         byId("renderer-label").textContent = "Проекция Canvas 2D";
         byId("renderer-label").title = reason;
         return;
@@ -160,6 +173,7 @@ export class Scene {
   }
 
   private updatePreview(): void {
+    this.wake();
     this.flight = undefined;
     const pending = this.form.pending;
     let next: Config | undefined;
@@ -302,6 +316,7 @@ export class Scene {
   }
 
   private updateLayer(): void {
+    this.wake();
     if (!this.frame) return;
     const layer = byId<HTMLSelectElement>("layer-view").value as LayerView;
     this.visibleFrame = layer === "all" ? this.frame : { ...this.frame, geometry: selectLayer(this.frame.geometry, layer) };
@@ -327,19 +342,21 @@ export class Scene {
   }
 
   setVisible(visible: boolean): void {
+    this.visible = visible;
     if (!visible) {
       this.pause();
       if (this.raf !== undefined) cancelAnimationFrame(this.raf);
       this.raf = undefined;
     } else if (this.raf === undefined) {
       this.drawTrace();
-      this.raf = requestAnimationFrame(this.animate);
+      this.wake();
     }
   }
 
   openPreset(name: string): void { this.form.selectPreset(name); }
 
   private animate = (time: number): void => {
+    this.raf = undefined;
     if (this.viewport && this.visibleFrame) {
       try {
         const overlay = this.viewport.draw(this.config, this.visibleFrame, this.view, this.flight);
@@ -371,7 +388,7 @@ export class Scene {
       this.lastTime = time;
       if (count) this.advance(Math.min(count, this.frame.endTick - this.history.at(-1)!.tick));
     }
-    this.raf = requestAnimationFrame(this.animate);
+    if (this.phase === "running" && !this.busy) this.wake();
   };
 
   private drawTrace(): void {
